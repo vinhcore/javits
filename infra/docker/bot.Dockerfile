@@ -17,7 +17,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.11-slim AS runtime
 WORKDIR /app/apps/bot
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    PATH="/app/apps/bot/.venv/bin:$PATH"
+    PATH="/app/apps/bot/.venv/bin:$PATH" \
+    PYTHONPATH="/app/apps/bot/src"
 RUN groupadd -r app && useradd -r -g app app \
  && apt-get update && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
