@@ -19,6 +19,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.12.0 --activate
 COPY --from=deps /app /app
 COPY . .
+ENV SKIP_ENV_VALIDATION=1
 RUN pnpm -F @javits/api prisma:generate \
  && pnpm -F @javits/api build
 
