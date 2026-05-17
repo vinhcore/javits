@@ -1,0 +1,118 @@
+name: javits07
+
+# =====================================================================
+# Javits07 — Docker Compose
+# 3 application containers (web, api, bot) + 2 infra (postgres, caddy).
+# Production: postgres và caddy thường thay bằng managed service.
+#
+# Usage:
+#   Dev infra only:  docker compose up -d postgres
+#   Full stack:      docker compose up -d
+#   Logs:            docker compose logs -f api
+#   Tear down:       docker compose down
+# =====================================================================
+
+services:
+  # --- Infrastructure ---
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: javits-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-javits}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-javits}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      # Expose cho local dev tools (Prisma Studio, psql). Bỏ trong prod.
+      - '5432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-javits} -d ${POSTGRES_DB:-javits}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - javits-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: javits-caddy
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:-localhost}
+      API_DOMAIN: ${API_DOMAIN:-api.localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+    networks:
+      - javits-net
+
+  # --- Application containers (3 thành phẩm khi đóng gói) ---
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3001}
+    image: javits-web:latest
+    container_name: javits-web
+    restart: unless-stopped
+    expose:
+      - '80'
+    networks:
+      - javits-net
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    image: javits-api:latest
+    container_name: javits-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-javits}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-javits}?schema=public
+      PORT: '3001'
+    expose:
+      - '3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - javits-net
+
+  bot:
+    build:
+      context: .
+      dockerfile: infra/docker/bot.Dockerfile
+    image: javits-bot:latest
+    container_name: javits-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      API_BASE_URL: http://api:3001
+    depends_on:
+      - api
+    networks:
+      - javits-net
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  javits-net:
+    driver: bridge

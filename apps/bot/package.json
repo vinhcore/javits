@@ -1,0 +1,12 @@
+{
+  "name": "@javits/bot",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "uv run javits-bot",
+    "start": "uv run javits-bot",
+    "test": "uv run pytest",
+    "lint": "uv run ruff check .",
+    "typecheck": "uv run mypy src/javits_bot"
+  }
+}

@@ -1,0 +1,99 @@
+name: javits-prod
+
+# =====================================================================
+# Javits07 — Docker Compose Production
+# Sử dụng pre-built images từ GHCR để tối ưu hóa tài nguyên VPS.
+# =====================================================================
+
+services:
+  # --- Infrastructure ---
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: javits-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-javits}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-javits}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Không expose port 5432 ra bên ngoài trong môi trường Production để bảo mật.
+    # Chỉ các container chạy trong cùng network mới truy cập được.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-javits} -d ${POSTGRES_DB:-javits}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - javits-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: javits-caddy
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:-localhost}
+      API_DOMAIN: ${API_DOMAIN:-api.localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+    networks:
+      - javits-net
+
+  # --- Application Containers (Kéo pre-built từ GHCR) ---
+
+  web:
+    image: ghcr.io/vinhcore/javits-web:latest
+    container_name: javits-web
+    restart: unless-stopped
+    expose:
+      - '80'
+    networks:
+      - javits-net
+
+  api:
+    image: ghcr.io/vinhcore/javits-api:latest
+    container_name: javits-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-javits}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-javits}?schema=public
+      PORT: '3001'
+    expose:
+      - '3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - javits-net
+
+  bot:
+    image: ghcr.io/vinhcore/javits-bot:latest
+    container_name: javits-bot
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      API_BASE_URL: http://api:3001
+    depends_on:
+      - api
+    networks:
+      - javits-net
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  javits-net:
+    driver: bridge

@@ -1,0 +1,65 @@
+# =====================================================================
+# Caddy reverse proxy
+# - Web UI:  https://{$WEB_DOMAIN}/         → web:80
+# - API:    https://{$API_DOMAIN}/v1/*     → api:3001 (public, JWT)
+# - MCP:    https://{$API_DOMAIN}/mcp/*    → api:3001 (HMAC, bot only)
+#
+# Local dev: WEB_DOMAIN=localhost, API_DOMAIN=api.localhost
+#   (Caddy sẽ phát chứng chỉ internal; trình duyệt cần trust local CA.
+#   Nếu không muốn HTTPS local: dùng `auto_https off` trong global block.)
+# =====================================================================
+
+{
+    email {$ACME_EMAIL:admin@localhost}
+    # Bỏ comment nếu muốn HTTP-only ở local dev:
+    # auto_https off
+}
+
+# --- Web UI ---
+{$WEB_DOMAIN:localhost} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        -Server
+    }
+
+    reverse_proxy web:80
+}
+
+# --- API ---
+{$API_DOMAIN:api.localhost} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # CORS cho web client — restrict đến WEB_DOMAIN trong prod
+    @cors_preflight method OPTIONS
+    handle @cors_preflight {
+        header Access-Control-Allow-Origin "https://{$WEB_DOMAIN:localhost}"
+        header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        header Access-Control-Allow-Headers "Content-Type, Authorization, X-Internal-Key, X-Timestamp, X-Signature, X-Key-Id"
+        header Access-Control-Allow-Credentials "true"
+        header Access-Control-Max-Age "86400"
+        respond 204
+    }
+
+    header Access-Control-Allow-Origin "https://{$WEB_DOMAIN:localhost}"
+    header Access-Control-Allow-Credentials "true"
+
+    # Rate limit (cần plugin caddy-ratelimit nếu muốn enforce. Để mặc định ở app layer.)
+
+    reverse_proxy api:3001 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Real-IP {remote_host}
+    }
+}

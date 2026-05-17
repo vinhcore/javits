@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Wax-seal monogram for javits.07 -->
+  <circle cx="32" cy="32" r="28" fill="#C4391E" />
+  <circle cx="32" cy="32" r="26" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="0.5" stroke-dasharray="2 2"/>
+  <text x="32" y="40" text-anchor="middle"
+        font-family="Georgia, serif"
+        font-size="22" font-style="italic"
+        fill="#F4EFE6">j7</text>
+</svg>

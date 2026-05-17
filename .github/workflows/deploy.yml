@@ -1,0 +1,130 @@
+name: Javits07 CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main  # Hoặc master tùy theo nhánh chính của bạn
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  # Chuyển đổi tên repo thành chữ thường để hợp lệ với docker registry
+  IMAGE_WEB: ghcr.io/vinhcore/javits-web
+  IMAGE_API: ghcr.io/vinhcore/javits-api
+  IMAGE_BOT: ghcr.io/vinhcore/javits-bot
+
+jobs:
+  build-and-push:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # --- 1. BUILD WEB IMAGE ---
+      - name: Build and Push Web Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_WEB }}:latest
+            ${{ env.IMAGE_WEB }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            VITE_API_BASE_URL=https://api.${{ secrets.WEB_DOMAIN || 'localhost' }}
+
+      # --- 2. BUILD API IMAGE ---
+      - name: Build and Push API Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_API }}:latest
+            ${{ env.IMAGE_API }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # --- 3. BUILD BOT IMAGE ---
+      - name: Build and Push Bot Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/bot.Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_BOT }}:latest
+            ${{ env.IMAGE_BOT }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to VPS
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up SSH connection
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H ${{ secrets.VPS_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Copy deployment files to VPS
+        run: |
+          # Tạo thư mục chứa code trên VPS nếu chưa tồn tại
+          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} "mkdir -p ${{ secrets.VPS_DEPLOY_PATH }}/infra/caddy ${{ secrets.VPS_DEPLOY_PATH }}/apps/api"
+          
+          # Đồng bộ các tệp cấu hình cần thiết
+          scp -r docker-compose.prod.yml ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_DEPLOY_PATH }}/
+          scp -r infra/caddy/Caddyfile ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_DEPLOY_PATH }}/infra/caddy/
+          scp -r apps/api/prisma ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_DEPLOY_PATH }}/apps/api/
+
+      - name: Pull and Restart Application on VPS
+        run: |
+          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} "
+            cd ${{ secrets.VPS_DEPLOY_PATH }}
+            
+            # Đăng nhập vào GHCR trên VPS để lấy private images
+            echo \"${{ secrets.GITHUB_TOKEN }}\" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+            
+            # Kéo các image mới về
+            docker compose -f docker-compose.prod.yml pull
+            
+            # Khởi chạy các container (tự động restart)
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            
+            # Chạy Prisma Migrations tự động để cập nhật DB
+            if [ -f .env ]; then
+              echo 'Running Database Migrations...'
+              docker run --rm --env-file .env -v \$(pwd):/app -w /app --network javits-prod_javits-net node:20-alpine npx prisma migrate deploy --schema=apps/api/prisma/schema.prisma
+            else
+              echo 'WARNING: .env file not found, skipping Prisma Migrations'
+            fi
+            
+            # Dọn dẹp các Docker image cũ để giải phóng dung lượng ổ cứng
+            docker image prune -f
+          "

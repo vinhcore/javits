@@ -1,0 +1,427 @@
+// =====================================================================
+// Javits07 — Prisma schema
+// Basic system: User, RefreshToken, Category, Expense.
+// Modules mở rộng (Habit, Goal, Project, Note, Image, KnowledgeNode...)
+// thêm dần ở các bước sau.
+// =====================================================================
+
+generator client {
+  provider      = "prisma-client-js"
+  // Alpine + node:20: dùng linux-musl-openssl-3.0.x
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String?
+  googleId     String?  @unique
+  avatarUrl    String?
+  name         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  totalBudget  Decimal? @db.Decimal(14, 2)
+
+  refreshTokens RefreshToken[]
+  categories    Category[]
+  expenses      Expense[]
+  incomes       Income[]
+  telegramLink  TelegramLink?
+  pairCodes     PairCode[]
+  llmConfig     UserLlmConfig?
+  experts       Expert[]
+  expertDocs    ExpertDoc[]
+  budgets       Budget[]
+  projects      Project[]
+  tasks         Task[]
+  goals         Goal[]
+  habits        Habit[]
+  conciergeEvents ConciergeEvent[]
+
+  @@map("users")
+}
+
+model TelegramLink {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @db.Uuid
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  telegramUserId BigInt   @unique
+  chatId         BigInt   @unique
+  username       String?
+  firstName      String?
+  lastName       String?
+  languageCode   String?
+  linkedAt       DateTime @default(now())
+
+  @@map("telegram_links")
+}
+
+model PairCode {
+  code      String    @id
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("pair_codes")
+}
+
+model RefreshToken {
+  id        String    @id @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Lưu hash của refresh token, KHÔNG plain text
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------
+// Expense
+// ---------------------------------------------------------------------
+
+model Category {
+  id            String  @id @default(uuid()) @db.Uuid
+  userId        String  @db.Uuid
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  // Stable identifier for default categories — null for user-created ones.
+  // See docs/expense-categories.md §6 for the closed list.
+  code          String?
+  icon          String?
+  color         String?
+  // Suggested share of monthly income (0-100). Null = no budget target.
+  targetPercent Int?
+
+  expenses Expense[]
+  budgets  Budget[]
+
+  @@unique([userId, name])
+  @@unique([userId, code])
+  @@map("categories")
+}
+
+model Expense {
+  id         String        @id @default(uuid()) @db.Uuid
+  userId     String        @db.Uuid
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount     Decimal       @db.Decimal(14, 2)
+  currency   String        @default("VND") @db.Char(3)
+  categoryId String?       @db.Uuid
+  category   Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  note         String?
+  receiptImage String?       @db.Text
+  spentAt      DateTime      @default(now())
+  source       ExpenseSource @default(WEB)
+  createdAt    DateTime      @default(now())
+
+  @@index([userId, spentAt(sort: Desc)])
+  @@index([userId, categoryId])
+  @@map("expenses")
+}
+
+enum ExpenseSource {
+  WEB
+  BOT
+  IMPORT
+}
+
+model Income {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @db.Uuid
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount     Decimal      @db.Decimal(14, 2)
+  currency   String       @default("VND") @db.Char(3)
+  note       String?
+  receivedAt DateTime     @default(now())
+  source     IncomeSource @default(WEB)
+  createdAt  DateTime     @default(now())
+
+  @@index([userId, receivedAt(sort: Desc)])
+  @@map("incomes")
+}
+
+enum IncomeSource {
+  WEB
+  BOT
+  IMPORT
+}
+
+// ---------------------------------------------------------------------
+// User-supplied LLM credentials (BYOK — bring your own key)
+// ---------------------------------------------------------------------
+
+model UserLlmConfig {
+  id         String      @id @default(uuid()) @db.Uuid
+  userId     String      @unique @db.Uuid
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider   LlmProvider
+  // AES-256-GCM ciphertext, encoded as iv.authTag.cipher (base64url, dot-separated).
+  // Plain key NEVER persisted. See apps/api/lib/auth/crypto.ts.
+  apiKeyEnc  String
+  // Last 4 chars of the plain key — shown in UI as "•••• abcd".
+  apiKeyHint String
+  // Optional override; null falls back to LLM_MODEL_COACH default.
+  model      String?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@map("user_llm_configs")
+}
+
+enum LlmProvider {
+  ANTHROPIC
+  GEMINI
+  OPENAI
+  GROQ
+}
+
+// ---------------------------------------------------------------------
+// Multi-agent: Expert (phòng ban) + ExpertDoc (knowledge per-expert)
+// + Budget (per-category cap, dùng bởi Money expert)
+// See: docs/VISION.md §2.5 + §6, docs/ROADMAP.md Phase 1.
+// ---------------------------------------------------------------------
+
+model Expert {
+  id        String     @id @default(uuid()) @db.Uuid
+  userId    String     @db.Uuid
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      ExpertType
+  name      String
+  prompt    String
+  // Built-in experts (Money, Goal-Habit, PM, Concierge) — không xóa được.
+  isBuiltin Boolean    @default(false)
+  isEnabled Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  docs ExpertDoc[]
+
+  @@index([userId, type])
+  @@index([userId, isEnabled])
+  @@map("experts")
+}
+
+model ExpertDoc {
+  id         String          @id @default(uuid()) @db.Uuid
+  userId     String          @db.Uuid
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expertId   String          @db.Uuid
+  expert     Expert          @relation(fields: [expertId], references: [id], onDelete: Cascade)
+  content    String
+  sourceType ExpertDocSource @default(TEXT)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([expertId])
+  @@index([userId])
+  @@map("expert_docs")
+}
+
+model Budget {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @db.Uuid
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryId String       @db.Uuid
+  category   Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  amount     Decimal      @db.Decimal(14, 2)
+  period     BudgetPeriod @default(MONTH)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([userId, categoryId, period])
+  @@index([userId])
+  @@map("budgets")
+}
+
+enum ExpertType {
+  MONEY
+  GOAL_HABIT
+  PM
+  CONCIERGE
+  CUSTOM
+}
+
+enum ExpertDocSource {
+  TEXT
+  PDF
+  URL
+}
+
+enum BudgetPeriod {
+  WEEK
+  MONTH
+}
+
+// ---------------------------------------------------------------------
+// Goals & Projects (PM Expert)
+// ---------------------------------------------------------------------
+
+model Goal {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  status      GoalStatus @default(ACTIVE)
+  currentLevel String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  projects Project[]
+  habits   Habit[]
+
+  @@index([userId])
+  @@map("goals")
+}
+
+enum GoalStatus {
+  ACTIVE
+  COMPLETED
+  ABANDONED
+}
+
+model Project {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goalId      String?  @db.Uuid
+  goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  name        String
+  description String?
+  status      ProjectStatus @default(OPEN)
+  deadline    DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tasks Task[]
+
+  @@index([userId])
+  @@index([goalId])
+  @@map("projects")
+}
+
+enum ProjectStatus {
+  OPEN
+  CLOSED
+  ARCHIVED
+}
+
+model Task {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId   String?  @db.Uuid
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  status      TaskStatus @default(TODO)
+  priority    TaskPriority @default(MEDIUM)
+  dueDate     DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+  @@index([projectId])
+  @@map("tasks")
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// ---------------------------------------------------------------------
+// Proactive Queue (Concierge)
+// ---------------------------------------------------------------------
+
+model ConciergeEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceExpertType ExpertType
+  eventType        String
+  payload          Json
+  scheduledFor     DateTime
+  sentAt           DateTime?
+  createdAt        DateTime @default(now())
+
+  @@index([userId, scheduledFor])
+  @@index([userId, sentAt])
+  @@map("concierge_events")
+}
+
+// ---------------------------------------------------------------------
+// Habits & Checkins (Goal & Habit Expert)
+// ---------------------------------------------------------------------
+
+model Habit {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goalId      String?  @db.Uuid
+  goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  cadence     HabitStatus @default(DAILY)
+  streakDays  Int      @default(0)
+  bestStreak  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  checkins HabitCheckin[]
+
+  @@index([userId])
+  @@index([goalId])
+  @@map("habits")
+}
+
+model HabitCheckin {
+  id        String   @id @default(uuid()) @db.Uuid
+  habitId   String   @db.Uuid
+  habit     Habit    @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  status    CheckinStatus @default(COMPLETED)
+  createdAt DateTime @default(now())
+
+  @@unique([habitId, date])
+  @@index([habitId])
+  @@map("habit_checkins")
+}
+
+enum HabitStatus {
+  DAILY
+  WEEKLY
+  CUSTOM
+}
+
+enum CheckinStatus {
+  COMPLETED
+  FROZEN
+}
