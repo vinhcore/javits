@@ -25,7 +25,7 @@ RUN pnpm -F @javits/api prisma:generate \
 
 FROM node:20-alpine AS runtime
 WORKDIR /app
-ENV NODE_ENV=production PORT=3001
+ENV NODE_ENV=production PORT=3001 HOSTNAME="0.0.0.0"
 RUN addgroup -S app && adduser -S app -G app
 COPY --from=build --chown=app:app /app/apps/api/.next/standalone ./
 COPY --from=build --chown=app:app /app/apps/api/.next/static ./apps/api/.next/static
