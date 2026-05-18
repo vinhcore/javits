@@ -19,7 +19,7 @@ WORKDIR /app/apps/bot
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PATH="/app/apps/bot/.venv/bin:$PATH" \
     PYTHONPATH="/app/apps/bot/src"
-RUN groupadd -r app && useradd -r -g app app \
+RUN groupadd -r app && useradd -r -m -g app app \
  && apt-get update && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=deps --chown=app:app /app/apps/bot/.venv /app/apps/bot/.venv
