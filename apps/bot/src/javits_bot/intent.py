@@ -42,6 +42,26 @@ _LIST_TRIGGERS = {
     "lần gần đây",
 }
 
+_REMINDER_TRIGGERS = {
+    "tạo nhắc nhở",
+    "tao nhac nho",
+    "nhắc nhở",
+    "nhac nho",
+    "tạo lịch",
+    "thêm nhắc nhở",
+    "cài nhắc nhở",
+}
+
+_WEB_TRIGGERS = {
+    "web",
+    "mở web",
+    "mo web",
+    "mở app",
+    "mo app",
+    "app",
+    "dashboard",
+}
+
 
 @dataclass(slots=True, frozen=True)
 class AddExpense:
@@ -66,7 +86,17 @@ class Unknown:
     text: str
 
 
-Intent = AddExpense | AddIncome | ListExpenses | Unknown
+@dataclass(slots=True, frozen=True)
+class CreateReminder:
+    pass
+
+
+@dataclass(slots=True, frozen=True)
+class OpenWeb:
+    pass
+
+
+Intent = AddExpense | AddIncome | ListExpenses | CreateReminder | OpenWeb | Unknown
 
 
 def _parse_amount(num_str: str, suffix: str) -> float | None:
@@ -104,6 +134,12 @@ def route(text: str) -> Intent:
     # 1) Listing intents
     if t.lower() in _LIST_TRIGGERS:
         return ListExpenses()
+
+    # 1.5) Shortcut intents
+    if t.lower() in _REMINDER_TRIGGERS:
+        return CreateReminder()
+    if t.lower() in _WEB_TRIGGERS:
+        return OpenWeb()
 
     # 2) Leading '+' and amount → income
     if t.startswith("+"):

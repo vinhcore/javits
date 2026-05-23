@@ -13,13 +13,17 @@ export function ok<T>(data: T, init?: { status?: number; headers?: HeadersInit }
 }
 
 export function fail(error: unknown): NextResponse {
-  if (error instanceof AppError) {
+  if (
+    error instanceof AppError ||
+    (error && typeof error === 'object' && 'name' in error && error.name === 'AppError')
+  ) {
+    const errObj = error as any;
     return NextResponse.json(
       {
         ok: false,
-        error: { code: error.code, message: error.message, details: error.details },
+        error: { code: errObj.code, message: errObj.message, details: errObj.details },
       },
-      { status: error.statusCode },
+      { status: errObj.statusCode ?? 422 },
     );
   }
 

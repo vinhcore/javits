@@ -1,8 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const mockCategories = [
+  { id: 'cat-savings', code: 'savings', name: 'Tiết kiệm', icon: '🐖', targetPercent: 20 },
+  { id: 'cat-rent', code: 'rent', name: 'Tiền nhà', icon: '🏠', targetPercent: 25 },
+  { id: 'cat-daily_food', code: 'daily_food', name: 'Ăn uống hàng ngày', icon: '🍚', targetPercent: 20 },
+  { id: 'cat-utilities', code: 'utilities', name: 'Phí sinh hoạt', icon: '💡', targetPercent: 10 },
+  { id: 'cat-snacks', code: 'snacks', name: 'Ăn vặt & giải trí', icon: '🍡', targetPercent: 10 },
+  { id: 'cat-reserve', code: 'reserve', name: 'Dự phòng', icon: '🚑', targetPercent: 10 },
+  { id: 'cat-misc', code: 'misc', name: 'Khác', icon: '📦', targetPercent: 5 },
+  { id: 'cat-invest_stocks', code: 'invest_stocks', name: 'Chứng khoán', icon: '📈', targetPercent: 0 },
+  { id: 'cat-invest_crypto', code: 'invest_crypto', name: 'Crypto', icon: '🪙', targetPercent: 0 },
+  { id: 'cat-invest_gold', code: 'invest_gold', name: 'Vàng', icon: '🟡', targetPercent: 0 },
+];
+
 vi.mock('../db', () => ({
   db: {
-    category: { findUnique: vi.fn() },
+    category: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(async () => mockCategories),
+      findFirst: vi.fn(),
+    },
     expense: { create: vi.fn() },
   },
 }));
@@ -16,11 +33,13 @@ import { db } from '../db';
 import { classifyExpense, smartAddExpense, classifyExpenseFromImage, smartAddExpenseFromImage } from './expense';
 
 const findUnique = vi.mocked(db.category.findUnique);
+const findFirst = vi.mocked(db.category.findFirst);
 const create = vi.mocked(db.expense.create);
 
 beforeEach(() => {
   generateMock.mockReset();
   findUnique.mockReset();
+  findFirst.mockReset();
   create.mockReset();
 });
 
@@ -52,11 +71,11 @@ describe('classifyExpense', () => {
     });
   });
 
-  it('throws unprocessable on schema mismatch (unknown code)', async () => {
+  it('throws unprocessable on schema mismatch (invalid amount)', async () => {
     generateMock.mockResolvedValue({
-      text: '{"amount": 1000, "currency": "VND", "category_code": "groceries"}',
+      text: '{"amount": -50, "currency": "VND", "category_code": "snacks"}',
     });
-    await expect(classifyExpense('u1', 'rau củ 1k')).rejects.toMatchObject({
+    await expect(classifyExpense('u1', 'invalid')).rejects.toMatchObject({
       code: 'UNPROCESSABLE',
     });
   });

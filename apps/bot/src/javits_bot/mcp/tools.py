@@ -334,3 +334,25 @@ async def expense_smart_add_image(
     )
     return SmartAddResult.from_api(data)
 
+
+# ---------------------------------------------------------------------
+# gmail.get_summary
+# ---------------------------------------------------------------------
+
+
+class GmailSummaryResult(BaseModel):
+    summary: str
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> GmailSummaryResult:
+        return cls(summary=data["summary"])
+
+
+async def gmail_get_summary(user_id: str, *, limit: int = 10) -> GmailSummaryResult:
+    data = await get_mcp().call_tool(
+        "gmail.get_summary",
+        user_id=user_id,
+        payload={"limit": limit},
+    )
+    return GmailSummaryResult.from_api(data)
+

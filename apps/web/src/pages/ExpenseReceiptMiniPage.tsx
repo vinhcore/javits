@@ -781,11 +781,11 @@ Mã giao dịch: \`exp-preview-only\`
                 Phân bổ chi tiêu
               </h3>
               <div className="space-y-6">
-                {summary?.categories.slice(0, 5).map((cat, idx) => (
+                {summary?.categories.filter(cat => cat.spent > 0).map((cat, idx) => (
                   <div key={cat.categoryId} className="group">
                     <div className="flex justify-between items-baseline mb-2">
                       <div className="flex items-center gap-3">
-                        <span className="font-mono text-[0.6rem] text-ink-faint">0{idx + 1}</span>
+                        <span className="font-mono text-[0.6rem] text-ink-faint">{String(idx + 1).padStart(2, '0')}</span>
                         <span className="text-sm font-medium text-ink-2">{cat.categoryName}</span>
                       </div>
                       <div className="flex flex-col items-end">

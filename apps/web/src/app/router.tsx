@@ -15,6 +15,8 @@ import { ConciergeExpertPage } from '@/features/experts/ConciergeExpertPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { ExpenseReceiptMiniPage } from '@/pages/ExpenseReceiptMiniPage';
 import { GoalChecklistMiniPage } from '@/pages/GoalChecklistMiniPage';
+import { ReminderFormMiniPage } from '@/pages/ReminderFormMiniPage';
+import { RemindersPage } from '@/features/reminders/RemindersPage';
 
 function RequireAuth() {
   const isAuthed = useAuthStore((s) => Boolean(s.access));
@@ -56,6 +58,10 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
     element: <GoalChecklistMiniPage />,
   },
   {
+    path: '/mini/reminder-form',
+    element: <ReminderFormMiniPage />,
+  },
+  {
     element: <RequireAuth />,
     children: [
       {
@@ -63,6 +69,7 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
         children: [
           { path: '/', element: <DashboardPage /> },
           { path: '/expenses', element: <ExpensesPage /> },
+          { path: '/reminders', element: <RemindersPage /> },
           { path: '/experts', element: <ExpertsLobbyPage /> },
           { path: '/experts/money', element: <MoneyExpertPage /> },
           { path: '/experts/goal-habit', element: <GoalHabitExpertPage /> },

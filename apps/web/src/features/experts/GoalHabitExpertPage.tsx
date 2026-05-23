@@ -1,4 +1,4 @@
-import { Card, CardTitle } from '@/shared/ui/Card';
+import { Card, CardHeader, CardEyebrow, CardTitle } from '@/shared/ui/Card';
 import { Marginalia } from '@/shared/ui/Marginalia';
 import { Button } from '@/shared/ui/Button';
 import { cn } from '@/shared/lib/cn';
@@ -37,9 +37,26 @@ interface Goal {
   description: string | null;
   status: 'ACTIVE' | 'COMPLETED' | 'ABANDONED';
   currentLevel?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
   _count?: {
     habits: number;
   };
+  skillNotes?: any[] | null;
+}
+
+interface GoalDailyTask {
+  id: string;
+  title: string;
+  durationMinutes: number;
+  completed: boolean;
+}
+
+interface GoalDailyChecklist {
+  id: string;
+  goalId: string;
+  date: string;
+  tasks: GoalDailyTask[];
 }
 
 // ─── OBSIDIAN SKILLS STRUCTURE ──────────────────────────────────────────
@@ -64,9 +81,10 @@ interface SkillNote {
   level: 'Beginner' | 'Intermediate' | 'Advanced';
   description: string;
   subSkills: SubSkill[];
+  goalId?: string | null;
 }
 
-const DEFAULT_SKILL_NOTES: SkillNote[] = [
+export const DEFAULT_SKILL_NOTES: SkillNote[] = [
   {
     id: 'skill-reactjs',
     title: 'ReactJS Development',
@@ -970,6 +988,848 @@ function SkillGraphView({
 }
 
 
+interface GlobalSkillNode {
+  id: string;
+  label: string;
+  type: 'vault' | 'skill' | 'subskill' | 'tag';
+  x: number;
+  y: number;
+  color: string;
+  size: number;
+  glowColor: string;
+  skillId?: string;
+  subSkillId?: string;
+  tag?: string;
+  percentage?: number;
+  level?: string;
+  description?: string;
+  emoji?: string;
+  tags?: string[];
+  tasks?: SkillTask[];
+}
+
+interface GlobalSkillLink {
+  source: string;
+  target: string;
+}
+
+function GlobalSkillGraphView({
+  skills,
+  setActiveSkillId,
+  setWorkspaceMode,
+}: {
+  skills: SkillNote[];
+  setActiveSkillId: (id: string) => void;
+  setWorkspaceMode: (mode: 'note' | 'graph') => void;
+}) {
+  const [nodes, setNodes] = useState<GlobalSkillNode[]>([]);
+  const [links, setLinks] = useState<GlobalSkillLink[]>([]);
+  const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
+  const dragOffset = useRef({ x: 0, y: 0 });
+  const dragPos = useRef<{ x: number; y: number } | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  // Zoom & Pan states
+  const [zoom, setZoom] = useState(1.0);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+
+  // Controls
+  const [showTags, setShowTags] = useState(true);
+  const [showSubSkills, setShowSubSkills] = useState(true);
+  const [repulsionPower] = useState(0.05);
+
+  useEffect(() => {
+    setMounted(true);
+    return () => setMounted(false);
+  }, []);
+
+  // Escape key & body overflow lock
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFullScreen(false);
+      }
+    };
+    if (isFullScreen) {
+      document.body.style.overflow = 'hidden';
+      window.addEventListener('keydown', handleKeyDown);
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFullScreen]);
+
+  // Construct graph nodes and links
+  useEffect(() => {
+    if (skills.length === 0) return;
+
+    setNodes((prev) => {
+      const posMap = new Map<string, { x: number; y: number }>();
+      prev.forEach((n) => posMap.set(n.id, { x: n.x, y: n.y }));
+
+      const newNodes: GlobalSkillNode[] = [];
+      const newLinks: GlobalSkillLink[] = [];
+
+      // 1. Vault center
+      const vaultPos = posMap.get('vault') || { x: 250, y: 250 };
+      newNodes.push({
+        id: 'vault',
+        label: '📂 Skills Vault',
+        type: 'vault',
+        x: vaultPos.x,
+        y: vaultPos.y,
+        color: '#ffffff',
+        size: 13,
+        glowColor: 'rgba(255, 255, 255, 0.8)',
+      });
+
+      // 2. Skill nodes
+      skills.forEach((s, idx) => {
+        const skillId = `skill-${s.id}`;
+        const angle = (idx / skills.length) * 2 * Math.PI;
+        const skillPos = posMap.get(skillId) || {
+          x: 250 + 130 * Math.cos(angle),
+          y: 250 + 130 * Math.sin(angle),
+        };
+
+        const totalTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.length, 0);
+        const completedTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.filter(t => t.completed).length, 0);
+        const percentage = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+        newNodes.push({
+          id: skillId,
+          label: `${s.emoji} ${s.title}`,
+          type: 'skill',
+          x: skillPos.x,
+          y: skillPos.y,
+          color: '#c084fc', // purple
+          size: 10,
+          glowColor: 'rgba(192, 132, 252, 0.6)',
+          skillId: s.id,
+          level: s.level,
+          percentage,
+          description: s.description,
+          emoji: s.emoji,
+          tags: s.tags,
+        });
+
+        newLinks.push({ source: 'vault', target: skillId });
+
+        // 3. Sub-skills
+        if (showSubSkills) {
+          s.subSkills.forEach((ss, ssIdx) => {
+            const subId = `sub-${ss.id}`;
+            const ssAngle = angle + ((ssIdx - (s.subSkills.length - 1) / 2) * 0.35);
+            const ssPos = posMap.get(subId) || {
+              x: skillPos.x + 65 * Math.cos(ssAngle),
+              y: skillPos.y + 65 * Math.sin(ssAngle),
+            };
+
+            const subTotal = ss.tasks.length;
+            const subCompleted = ss.tasks.filter(t => t.completed).length;
+            const subPercentage = subTotal > 0 ? Math.round((subCompleted / subTotal) * 100) : 0;
+
+            newNodes.push({
+              id: subId,
+              label: `🎯 ${ss.title}`,
+              type: 'subskill',
+              x: ssPos.x,
+              y: ssPos.y,
+              color: '#fb923c', // orange
+              size: 7,
+              glowColor: 'rgba(251, 146, 60, 0.5)',
+              skillId: s.id,
+              subSkillId: ss.id,
+              percentage: subPercentage,
+              tasks: ss.tasks,
+            });
+
+            newLinks.push({ source: skillId, target: subId });
+          });
+        }
+      });
+
+      // 4. Tag nodes
+      if (showTags) {
+        const allTagsMap = new Map<string, string[]>(); // tag -> skill IDs
+        skills.forEach((s) => {
+          s.tags.forEach((tag) => {
+            const cleanTag = tag.toLowerCase().trim();
+            if (!allTagsMap.has(cleanTag)) {
+              allTagsMap.set(cleanTag, []);
+            }
+            allTagsMap.get(cleanTag)!.push(`skill-${s.id}`);
+          });
+        });
+
+        let tagIdx = 0;
+        allTagsMap.forEach((linkedSkillIds, tag) => {
+          const tagId = `tag-${tag}`;
+          const tagAngle = (tagIdx / allTagsMap.size) * 2 * Math.PI + 0.3;
+          const tagPos = posMap.get(tagId) || {
+            x: 250 + 210 * Math.cos(tagAngle),
+            y: 250 + 210 * Math.sin(tagAngle),
+          };
+
+          newNodes.push({
+            id: tagId,
+            label: `#${tag}`,
+            type: 'tag',
+            x: tagPos.x,
+            y: tagPos.y,
+            color: '#06b6d4', // cyan
+            size: 8.5,
+            glowColor: 'rgba(6, 182, 212, 0.5)',
+            tag,
+          });
+
+          linkedSkillIds.forEach((skillId) => {
+            newLinks.push({ source: skillId, target: tagId });
+          });
+
+          tagIdx++;
+        });
+      }
+
+      setLinks(newLinks);
+      return newNodes;
+    });
+  }, [skills, showTags, showSubSkills]);
+
+  // Physics Loop
+  useEffect(() => {
+    let animationFrameId: number;
+
+    const updatePhysics = () => {
+      setNodes((prevNodes) => {
+        if (prevNodes.length === 0) return prevNodes;
+        const updated = prevNodes.map((n) => ({ ...n }));
+
+        // Apply direct dragging position update in physics frame to avoid delay
+        if (draggedNodeId && dragPos.current) {
+          const dNode = updated.find((n) => n.id === draggedNodeId);
+          if (dNode) {
+            dNode.x = dragPos.current.x;
+            dNode.y = dragPos.current.y;
+          }
+        }
+
+        // 1. Repulsion between nodes
+        for (let i = 0; i < updated.length; i++) {
+          const nI = updated[i];
+          if (!nI) continue;
+          for (let j = i + 1; j < updated.length; j++) {
+            const nJ = updated[j];
+            if (!nJ) continue;
+
+            const dx = nJ.x - nI.x;
+            const dy = nJ.y - nI.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+            let minDistance = 50;
+            if (nI.type === 'vault' || nJ.type === 'vault') minDistance = 90;
+            if (nI.type === 'skill' || nJ.type === 'skill') minDistance = 70;
+
+            if (dist < minDistance) {
+              const force = (minDistance - dist) * repulsionPower;
+              const fx = (dx / dist) * force;
+              const fy = (dy / dist) * force;
+
+              if (draggedNodeId !== nI.id && nI.type !== 'vault') {
+                nI.x -= fx;
+                nI.y -= fy;
+              }
+              if (draggedNodeId !== nJ.id && nJ.type !== 'vault') {
+                nJ.x += fx;
+                nJ.y += fy;
+              }
+            }
+          }
+        }
+
+        // 2. Spring forces on links
+        const nodeMap = new Map<string, GlobalSkillNode>();
+        updated.forEach((node) => nodeMap.set(node.id, node));
+
+        links.forEach((link) => {
+          const sourceNode = nodeMap.get(link.source);
+          const targetNode = nodeMap.get(link.target);
+          if (!sourceNode || !targetNode) return;
+
+          const dx = targetNode.x - sourceNode.x;
+          const dy = targetNode.y - sourceNode.y;
+          const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+          let springLength = 80;
+          let springK = 0.035;
+
+          if (sourceNode.type === 'skill' && targetNode.type === 'subskill') {
+            springLength = 50;
+            springK = 0.055;
+          } else if (sourceNode.type === 'skill' && targetNode.type === 'tag') {
+            springLength = 70;
+            springK = 0.03;
+          }
+
+          const force = (dist - springLength) * springK;
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+
+          if (draggedNodeId !== sourceNode.id && sourceNode.type !== 'vault') {
+            sourceNode.x += fx;
+            sourceNode.y += fy;
+          }
+          if (draggedNodeId !== targetNode.id && targetNode.type !== 'vault') {
+            targetNode.x -= fx;
+            targetNode.y -= fy;
+          }
+        });
+
+        // 3. Gravity center attraction
+        const centerX = 250;
+        const centerY = 250;
+        updated.forEach((node) => {
+          if (node.id === draggedNodeId) return;
+          if (node.type === 'vault') {
+            node.x += (centerX - node.x) * 0.1;
+            node.y += (centerY - node.y) * 0.1;
+            return;
+          }
+
+          node.x += (centerX - node.x) * 0.015;
+          node.y += (centerY - node.y) * 0.015;
+
+          node.x = Math.max(30, Math.min(470, node.x));
+          node.y = Math.max(30, Math.min(470, node.y));
+        });
+
+        return updated;
+      });
+
+      animationFrameId = requestAnimationFrame(updatePhysics);
+    };
+
+    animationFrameId = requestAnimationFrame(updatePhysics);
+    return () => cancelAnimationFrame(animationFrameId);
+  }, [draggedNodeId, links, repulsionPower]);
+
+  const handleMouseDown = (nodeId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+
+    const svg = (e.currentTarget as any).ownerSVGElement as SVGSVGElement | null;
+    if (!svg) return;
+
+    const point = svg.createSVGPoint();
+    point.x = e.clientX;
+    point.y = e.clientY;
+
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+
+    const svgPoint = point.matrixTransform(ctm.inverse());
+
+    const nodeXInZoomPan = (svgPoint.x - pan.x) / zoom;
+    const nodeYInZoomPan = (svgPoint.y - pan.y) / zoom;
+
+    dragOffset.current = {
+      x: nodeXInZoomPan - node.x,
+      y: nodeYInZoomPan - node.y,
+    };
+    dragPos.current = {
+      x: node.x,
+      y: node.y,
+    };
+
+    setDraggedNodeId(nodeId);
+  };
+
+  const handleNodeClick = (node: GlobalSkillNode, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSelectedNodeId(node.id);
+  };
+
+  const handleSVGMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    if ((e.target as SVGElement).tagName === 'svg' || (e.target as SVGElement).id === 'svg-bg') {
+      setIsPanning(true);
+      setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+    }
+  };
+
+  const handleSVGMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (draggedNodeId) {
+      const svg = e.currentTarget;
+      const point = svg.createSVGPoint();
+      point.x = e.clientX;
+      point.y = e.clientY;
+
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return;
+
+      const svgPoint = point.matrixTransform(ctm.inverse());
+      const x = (svgPoint.x - pan.x) / zoom - dragOffset.current.x;
+      const y = (svgPoint.y - pan.y) / zoom - dragOffset.current.y;
+
+      dragPos.current = { x, y };
+    } else if (isPanning) {
+      setPan({
+        x: e.clientX - panStart.x,
+        y: e.clientY - panStart.y,
+      });
+    }
+  };
+
+  const handleSVGMouseUp = () => {
+    setDraggedNodeId(null);
+    dragPos.current = null;
+    setIsPanning(false);
+  };
+
+  const selectedNode = useMemo(() => {
+    return nodes.find((n) => n.id === selectedNodeId);
+  }, [nodes, selectedNodeId]);
+
+  const isHighlighted = (node: GlobalSkillNode) => {
+    if (searchQuery.trim() === '') return true;
+    if (node.type === 'vault') return true;
+    const term = searchQuery.toLowerCase();
+    const labelMatch = node.label.toLowerCase().includes(term);
+    const descMatch = node.description?.toLowerCase().includes(term);
+    const levelMatch = node.level?.toLowerCase().includes(term);
+    const tagMatch = node.tag?.toLowerCase().includes(term) || node.tags?.some(t => t.toLowerCase().includes(term));
+    return labelMatch || !!descMatch || !!levelMatch || !!tagMatch;
+  };
+
+  const graphContent = (
+    <div className={cn(
+      "border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.9)] overflow-hidden relative transition-all duration-300",
+      isFullScreen 
+        ? "fixed inset-0 z-[9999] border-none rounded-none w-screen h-screen flex flex-col p-8 bg-zinc-950" 
+        : "rounded-2xl p-4 md:p-6"
+    )}>
+      <div className="absolute top-0 right-0 -mr-24 -mt-24 h-72 w-72 rounded-full bg-purple-500/5 blur-3xl pointer-events-none" />
+      
+      {/* Header Controls */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 border-b border-zinc-800/80 pb-4">
+        <div>
+          <div className="font-mono text-[0.62rem] uppercase tracking-[0.22em] text-purple-400 mb-1 flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-purple-500 animate-pulse" />
+            Obsidian Core Engine
+          </div>
+          <h3 className="font-display text-[1.15rem] leading-none text-zinc-100 flex items-center gap-2">
+            🕸️ Global Skills Knowledge Graph
+          </h3>
+        </div>
+        
+        {/* Interactive Controls */}
+        <div className="flex flex-wrap items-center gap-3">
+          <Input
+            placeholder="🔍 Tìm note, nhãn, level..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-8 w-44 text-xs bg-zinc-900/60 border-zinc-800 focus:border-purple-500 rounded-xl"
+          />
+          
+          <div className="flex items-center gap-3 font-mono text-[0.65rem] text-zinc-400 bg-zinc-900/40 px-3 py-1.5 rounded-xl border border-zinc-900">
+            <label className="flex items-center gap-1.5 cursor-pointer hover:text-zinc-200 select-none">
+              <input
+                type="checkbox"
+                checked={showTags}
+                onChange={(e) => setShowTags(e.target.checked)}
+                className="accent-purple-500 rounded cursor-pointer"
+              />
+              Tags
+            </label>
+            <div className="w-px h-3 bg-zinc-800" />
+            <label className="flex items-center gap-1.5 cursor-pointer hover:text-zinc-200 select-none">
+              <input
+                type="checkbox"
+                checked={showSubSkills}
+                onChange={(e) => setShowSubSkills(e.target.checked)}
+                className="accent-purple-500 rounded cursor-pointer"
+              />
+              Sub-skills
+            </label>
+          </div>
+
+          <button
+            onClick={() => setIsFullScreen(!isFullScreen)}
+            className={cn(
+              "h-8 px-2.5 flex items-center gap-1.5 rounded-xl border font-mono text-[0.68rem] font-bold transition-all cursor-pointer active:scale-95",
+              isFullScreen 
+                ? "border-purple-500 bg-purple-950/40 text-purple-300 hover:bg-purple-900/60 hover:text-white" 
+                : "border-zinc-800 bg-zinc-900/60 hover:bg-zinc-800 text-zinc-300 hover:text-white"
+            )}
+            title={isFullScreen ? "Thu nhỏ (Esc)" : "Toàn màn hình"}
+          >
+            {isFullScreen ? "🗗 Thu nhỏ" : "⛶ Toàn màn hình"}
+          </button>
+        </div>
+      </div>
+
+      {/* Grid: Graph left, Inspector right */}
+      <div className={cn(
+        "grid grid-cols-1 gap-6",
+        isFullScreen ? "flex-1 min-h-0 lg:grid-cols-12" : "lg:grid-cols-12"
+      )}>
+        {/* SVG Canvas Area */}
+        <div className={cn(
+          "relative rounded-xl border border-zinc-900 bg-black/40 overflow-hidden",
+          isFullScreen ? "lg:col-span-9 h-full flex flex-col" : "lg:col-span-8 h-[380px] md:h-[450px]"
+        )}
+             style={{ background: 'radial-gradient(circle at center, rgba(16,10,35,0.7) 0%, rgba(5,5,10,0.98) 100%)' }}>
+          
+          <svg
+            className="w-full h-full cursor-grab active:cursor-grabbing select-none"
+            onMouseDown={handleSVGMouseDown}
+            onMouseMove={handleSVGMouseMove}
+            onMouseUp={handleSVGMouseUp}
+            onMouseLeave={handleSVGMouseUp}
+            viewBox="0 0 500 500"
+          >
+            <rect id="svg-bg" width="500" height="500" fill="transparent" />
+
+            <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+              {/* Links */}
+              {links.map((link, idx) => {
+                const sourceNode = nodes.find((n) => n.id === link.source);
+                const targetNode = nodes.find((n) => n.id === link.target);
+                if (!sourceNode || !targetNode) return null;
+
+                // Opacity settings
+                const sourceMatch = isHighlighted(sourceNode);
+                const targetMatch = isHighlighted(targetNode);
+                const isLinkHighlighted = searchQuery.trim() !== '' && sourceMatch && targetMatch;
+                const opacity = searchQuery.trim() !== '' 
+                  ? (isLinkHighlighted ? '0.75' : '0.08')
+                  : (selectedNodeId && (sourceNode.id === selectedNodeId || targetNode.id === selectedNodeId) ? '0.8' : '0.15');
+
+                return (
+                  <line
+                    key={idx}
+                    x1={sourceNode.x}
+                    y1={sourceNode.y}
+                    x2={targetNode.x}
+                    y2={targetNode.y}
+                    stroke={selectedNodeId && (sourceNode.id === selectedNodeId || targetNode.id === selectedNodeId) ? '#c084fc' : '#4f4f5f'}
+                    strokeWidth={selectedNodeId && (sourceNode.id === selectedNodeId || targetNode.id === selectedNodeId) ? '2' : '1.2'}
+                    strokeOpacity={opacity}
+                    className="transition-all duration-300"
+                  />
+                );
+              })}
+
+              {/* Nodes */}
+              {nodes.map((node) => {
+                const isSelected = selectedNodeId === node.id;
+                const matchesSearch = isHighlighted(node);
+                const opacity = searchQuery.trim() !== '' ? (matchesSearch ? '1' : '0.22') : '1';
+
+                return (
+                  <g
+                    key={node.id}
+                    transform={`translate(${node.x}, ${node.y})`}
+                    onMouseDown={(e) => handleMouseDown(node.id, e)}
+                    onClick={(e) => handleNodeClick(node, e)}
+                    className="group cursor-pointer"
+                    style={{ opacity }}
+                  >
+                    {isSelected && (
+                      <circle
+                        r={node.size + 8}
+                        fill="transparent"
+                        stroke={node.color}
+                        strokeWidth="1.5"
+                        className="animate-ping opacity-55"
+                        style={{ animationDuration: '2s' }}
+                      />
+                    )}
+                    <circle
+                      r={node.size + 5}
+                      fill="transparent"
+                      stroke={node.color}
+                      strokeWidth="1"
+                      strokeDasharray="3 2"
+                      className="opacity-0 group-hover:opacity-50 transition-opacity duration-300 animate-spin"
+                      style={{ animationDuration: '8s' }}
+                    />
+                    <circle
+                      r={node.size}
+                      fill={node.color}
+                      className="transition-transform duration-200 group-hover:scale-115 shadow-lg"
+                      style={{
+                        filter: isSelected
+                          ? `drop-shadow(0 0 10px ${node.color})`
+                          : `drop-shadow(0 0 4px ${node.glowColor})`,
+                        stroke: isSelected ? '#ffffff' : 'transparent',
+                        strokeWidth: isSelected ? 1 : 0,
+                      }}
+                    />
+                    <text
+                      y={node.size + 12}
+                      textAnchor="middle"
+                      fill={isSelected ? "#ffffff" : "#d4d4d8"}
+                      className={cn(
+                        "font-mono select-none pointer-events-none drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.9)] text-[0.52rem] transition-all",
+                        node.type === 'vault' ? "font-bold text-[0.62rem]" : "",
+                        isSelected ? "fill-white font-bold" : "group-hover:text-white"
+                      )}
+                    >
+                      {node.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+
+          {/* Floating Zoom & Pan Controls */}
+          <div className="absolute bottom-3 left-3 flex items-center gap-1 bg-black/60 border border-zinc-800/80 px-2 py-1 rounded-xl backdrop-blur-md z-20">
+            <button
+              onClick={() => setZoom(z => Math.min(3, z + 0.15))}
+              title="Phóng to"
+              className="w-6.5 h-6.5 flex items-center justify-center rounded-lg bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-300 hover:text-white transition-all active:scale-90 cursor-pointer"
+            >
+              ＋
+            </button>
+            <button
+              onClick={() => setZoom(z => Math.max(0.4, z - 0.15))}
+              title="Thu nhỏ"
+              className="w-6.5 h-6.5 flex items-center justify-center rounded-lg bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-xs font-bold text-zinc-300 hover:text-white transition-all active:scale-90 cursor-pointer"
+            >
+              －
+            </button>
+            <div className="w-px h-3 bg-zinc-800" />
+            <button
+              onClick={() => {
+                setZoom(1.0);
+                setPan({ x: 0, y: 0 });
+              }}
+              title="Đặt lại zoom"
+              className="w-6.5 h-6.5 flex items-center justify-center rounded-lg bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-[0.6rem] font-medium text-zinc-400 hover:text-white transition-all active:scale-90 cursor-pointer"
+            >
+              ↺
+            </button>
+          </div>
+
+          <div className="absolute bottom-3 right-3 font-mono text-[0.52rem] text-zinc-500 bg-black/60 px-2 py-1 rounded-lg border border-zinc-800/50 pointer-events-none">
+            💡 Kéo nền để di chuyển graph
+          </div>
+        </div>
+
+        {/* Sidebar Inspector Panel */}
+        <div className={cn(
+          "rounded-xl border border-zinc-800 bg-zinc-900/25 p-4 backdrop-blur-md relative overflow-hidden flex flex-col justify-between select-none",
+          isFullScreen ? "lg:col-span-3 h-full overflow-y-auto" : "lg:col-span-4 min-h-[300px]"
+        )}>
+          <div className="absolute top-0 right-0 -mr-16 -mt-16 h-36 w-36 rounded-full bg-purple-500/5 blur-2xl pointer-events-none" />
+          
+          <div className="space-y-4 flex-1 flex flex-col">
+            <div className="text-[0.55rem] font-bold uppercase tracking-[0.2em] text-zinc-500 flex items-center gap-1.5 border-b border-zinc-900 pb-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-purple-500" />
+              Knowledge Inspector
+            </div>
+
+            {!selectedNode ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center gap-2.5 py-8 select-text">
+                <div className="w-11 h-11 rounded-full border border-dashed border-zinc-800 flex items-center justify-center text-zinc-600 animate-pulse text-md">
+                  🌐
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[0.7rem] font-bold text-zinc-400 font-mono">Chưa chọn nút nào</p>
+                  <p className="text-[0.62rem] text-zinc-500 leading-relaxed max-w-[180px] mx-auto">
+                    Nhấp vào một nút trên đồ thị để xem chi tiết liên kết kỹ năng.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3.5 animate-in fade-in duration-300 text-xs font-sans flex-1 flex flex-col justify-between select-text">
+                <div className="space-y-3">
+                  <div>
+                    <span className="inline-block px-2 py-0.5 rounded-[4px] text-[0.5rem] font-bold font-mono uppercase tracking-widest bg-zinc-800 border border-zinc-700"
+                          style={{ color: selectedNode.color }}>
+                      {selectedNode.type}
+                    </span>
+                    <h4 className="text-[0.82rem] font-bold font-mono text-zinc-200 mt-1.5 truncate"
+                          style={{ textShadow: `0 0 10px ${selectedNode.color}25` }}>
+                      {selectedNode.label}
+                    </h4>
+                  </div>
+
+                  <div className="w-full h-px bg-zinc-900" />
+
+                  {selectedNode.type === 'vault' && (
+                    <div className="space-y-2.5 font-mono text-[0.7rem] text-zinc-400">
+                      <p className="text-[0.62rem] leading-relaxed text-zinc-500 italic">
+                        Lõi lưu trữ kỹ năng Javits. Bao gồm note kỹ năng, kỹ năng con và tag.
+                      </p>
+                      <div className="space-y-1.5 bg-zinc-950/40 p-2.5 rounded-lg border border-zinc-900">
+                        <div className="flex justify-between">
+                          <span>Note Kỹ năng:</span>
+                          <span className="text-zinc-200 font-bold">{skills.length} Note</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Kỹ năng con:</span>
+                          <span className="text-zinc-200 font-bold">
+                            {skills.reduce((sum, s) => sum + s.subSkills.length, 0)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Nhãn Tags:</span>
+                          <span className="text-zinc-200 font-bold">
+                            {Array.from(new Set(skills.flatMap(s => s.tags))).length}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedNode.type === 'skill' && (() => {
+                    const skillObj = skills.find(s => s.id === selectedNode.skillId);
+                    if (!skillObj) return null;
+
+                    return (
+                      <div className="space-y-3 text-[0.7rem] text-zinc-400">
+                        {skillObj.description && (
+                          <p className="text-[0.68rem] leading-relaxed text-zinc-300 italic">
+                            "{skillObj.description}"
+                          </p>
+                        )}
+                        <div className="space-y-1.5 bg-zinc-950/40 p-2.5 rounded-lg border border-zinc-900 font-mono">
+                          <div className="flex justify-between">
+                            <span>Trình độ:</span>
+                            <span className="text-purple-400 font-bold">{skillObj.level}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Tiến độ:</span>
+                            <span className="text-green-400 font-bold">{selectedNode.percentage}%</span>
+                          </div>
+                        </div>
+
+                        {skillObj.tags.length > 0 && (
+                          <div className="space-y-1">
+                            <span className="text-[0.58rem] text-zinc-500 font-mono uppercase tracking-wider block">Tags</span>
+                            <div className="flex flex-wrap gap-1">
+                              {skillObj.tags.map(t => (
+                                <span key={t} className="text-[0.58rem] px-1.5 py-0.5 rounded bg-purple-950/30 border border-purple-900/20 text-purple-300 font-mono">
+                                  #{t}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {selectedNode.type === 'subskill' && (() => {
+                    const skillObj = skills.find(s => s.id === selectedNode.skillId);
+                    const subSkillObj = skillObj?.subSkills.find(ss => ss.id === selectedNode.subSkillId);
+                    if (!subSkillObj) return null;
+
+                    return (
+                      <div className="space-y-2.5 text-[0.7rem] text-zinc-400">
+                        <div className="space-y-1.5 bg-zinc-950/40 p-2.5 rounded-lg border border-zinc-900 font-mono">
+                          <div className="flex justify-between">
+                            <span>Note gốc:</span>
+                            <span className="text-purple-400 font-bold truncate max-w-[100px]">
+                              {skillObj?.title}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Hoàn thành:</span>
+                            <span className="text-orange-400 font-bold">{selectedNode.percentage}%</span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[0.58rem] text-zinc-500 font-mono uppercase tracking-wider block">Nhiệm vụ chi tiết ({subSkillObj.tasks.length})</span>
+                          <div className="max-h-[120px] overflow-y-auto pr-1 space-y-1 scrollbar-thin">
+                            {subSkillObj.tasks.map(t => (
+                              <div key={t.id} className="flex items-center justify-between text-[0.62rem] bg-zinc-900/50 px-2 py-1 rounded border border-zinc-950">
+                                <span className={t.completed ? "text-zinc-600 line-through truncate max-w-[130px]" : "text-zinc-300 truncate max-w-[130px]"}>{t.title}</span>
+                                <span className="font-mono text-[0.58rem] shrink-0">{t.completed ? "🏆" : "⏳"}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {selectedNode.type === 'tag' && (() => {
+                    const matchedSkills = skills.filter(s => s.tags.some(t => t.toLowerCase() === selectedNode.tag));
+                    return (
+                      <div className="space-y-2.5 text-[0.7rem] text-zinc-400">
+                        <p className="text-[0.62rem] leading-relaxed text-zinc-500 italic">
+                          Các note kỹ năng liên kết với nhãn #{selectedNode.tag}:
+                        </p>
+
+                        <div className="space-y-1.5">
+                          <div className="max-h-[140px] overflow-y-auto pr-1 space-y-1 scrollbar-thin">
+                            {matchedSkills.map(s => (
+                              <div 
+                                key={s.id} 
+                                onClick={() => {
+                                  setActiveSkillId(s.id);
+                                  setWorkspaceMode('note');
+                                }}
+                                className="flex items-center justify-between text-[0.62rem] bg-zinc-900/55 hover:bg-purple-950/20 hover:border-purple-900/20 px-2 py-1 rounded border border-zinc-950 cursor-pointer transition-colors"
+                              >
+                                <span className="truncate text-zinc-300 font-medium">{s.emoji} {s.title}</span>
+                                <span className="text-zinc-500 text-[0.55rem] font-mono shrink-0">mở note</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {selectedNode.type === 'skill' && selectedNode.skillId && (
+                  <div className="pt-3 border-t border-zinc-900/60">
+                    <Button 
+                      variant="seal"
+                      className="w-full py-1.5 text-[0.68rem] bg-purple-600 hover:bg-purple-500 border-purple-500 text-white font-bold h-8.5 rounded-lg active:scale-97 cursor-pointer"
+                      onClick={() => {
+                        if (selectedNode.skillId) {
+                          setActiveSkillId(selectedNode.skillId);
+                          setWorkspaceMode('note');
+                        }
+                      }}
+                    >
+                      📝 Mở Note Kỹ Năng
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (isFullScreen && mounted) {
+    return createPortal(graphContent, document.body);
+  }
+
+  return graphContent;
+}
+
+
 const serializeSkillToMarkdown = (subSkills: SubSkill[]): string => {
   return subSkills
     .map((sub) => {
@@ -979,37 +1839,146 @@ const serializeSkillToMarkdown = (subSkills: SubSkill[]): string => {
     .join('\n\n');
 };
 
+interface LanguageLevelConfig {
+  id: string;
+  label: string;
+  desc: string;
+  studyTime: string;
+  estTime: string;
+}
+
+const LANGUAGE_CONFIGS: Record<
+  'english' | 'japanese' | 'chinese' | 'korean',
+  {
+    name: string;
+    levels: LanguageLevelConfig[];
+  }
+> = {
+  english: {
+    name: 'Tiếng Anh',
+    levels: [
+      { id: 'english_a1', label: 'A1', desc: 'Từ con số 0 (Bảng chữ cái, Phonics, giao tiếp cực cơ bản)', studyTime: '1h/ngày', estTime: '1–1.5 tháng' },
+      { id: 'english_a2', label: 'A2', desc: 'Hội thoại đơn giản', studyTime: '1–1.5h/ngày', estTime: '1.5–2 tháng' },
+      { id: 'english_b1', label: 'B1', desc: 'Giao tiếp công việc cơ bản', studyTime: '1.5–2h/ngày', estTime: '2.5–3 tháng' },
+      { id: 'english_b2', label: 'B2', desc: 'Làm việc quốc tế', studyTime: '2–3h/ngày', estTime: '3–4.5 tháng' },
+      { id: 'english_c1', label: 'C1', desc: 'Thành thạo nâng cao', studyTime: '3–4h/ngày', estTime: '5–9 tháng' },
+      { id: 'english_c2', label: 'C2', desc: 'Gần native', studyTime: '4h+/ngày', estTime: '1–2 năm' },
+    ],
+  },
+  japanese: {
+    name: 'Tiếng Nhật',
+    levels: [
+      { id: 'japanese_n5', label: 'N5', desc: 'Từ con số 0 (Bảng chữ cái Kana, ngữ pháp & từ vựng sơ cấp)', studyTime: '1–2h/ngày', estTime: '1.5–2 tháng' },
+      { id: 'japanese_n4', label: 'N4', desc: 'Hội thoại cơ bản', studyTime: '2h/ngày', estTime: '2–3 tháng' },
+      { id: 'japanese_n3', label: 'N3', desc: 'Trung cấp', studyTime: '2–3h/ngày', estTime: '4–6 tháng' },
+      { id: 'japanese_n2', label: 'N2', desc: 'Làm việc công ty Nhật', studyTime: '3–4h/ngày', estTime: '6–9 tháng' },
+      { id: 'japanese_n1', label: 'N1', desc: 'Cao cấp', studyTime: '4–5h/ngày', estTime: '1–1.5 năm' },
+    ],
+  },
+  chinese: {
+    name: 'Tiếng Trung',
+    levels: [
+      { id: 'chinese_hsk1', label: 'HSK1', desc: 'Từ con số 0 (Phiên âm Pinyin, nét viết, chào hỏi cơ bản)', studyTime: '1h/ngày', estTime: '15 ngày – 1 tháng' },
+      { id: 'chinese_hsk2', label: 'HSK2', desc: 'Hội thoại ngắn', studyTime: '1–1.5h/ngày', estTime: '1–1.5 tháng' },
+      { id: 'chinese_hsk3', label: 'HSK3', desc: 'Sinh hoạt thường ngày', studyTime: '1.5–2h/ngày', estTime: '2–3 tháng' },
+      { id: 'chinese_hsk4', label: 'HSK4', desc: 'Làm việc cơ bản', studyTime: '2–3h/ngày', estTime: '3–4.5 tháng' },
+      { id: 'chinese_hsk5', label: 'HSK5', desc: 'Đọc báo, xem phim', studyTime: '3–4h/ngày', estTime: '6–9 tháng' },
+      { id: 'chinese_hsk6', label: 'HSK6', desc: 'Thành thạo cao', studyTime: '4–5h/ngày', estTime: '1–1.5 năm' },
+    ],
+  },
+  korean: {
+    name: 'Tiếng Hàn',
+    levels: [
+      { id: 'korean_topik1', label: 'TOPIK1', desc: 'Từ con số 0 (Bảng chữ cái Hangul, cách ghép vần, sơ cấp 1)', studyTime: '1h/ngày', estTime: '1–1.5 tháng' },
+      { id: 'korean_topik2', label: 'TOPIK2', desc: 'Cơ bản', studyTime: '1–2h/ngày', estTime: '1.5–2.5 tháng' },
+      { id: 'korean_topik3', label: 'TOPIK3', desc: 'Trung cấp thấp', studyTime: '2–3h/ngày', estTime: '3–4.5 tháng' },
+      { id: 'korean_topik4', label: 'TOPIK4', desc: 'Làm việc/học tập', studyTime: '3–4h/ngày', estTime: '6–9 tháng' },
+      { id: 'korean_topik5', label: 'TOPIK5', desc: 'Cao cấp', studyTime: '4–5h/ngày', estTime: '1–1.5 năm' },
+      { id: 'korean_topik6', label: 'TOPIK6', desc: 'Thành thạo', studyTime: '5h+/ngày', estTime: '1.5–2.5 năm' },
+    ],
+  },
+};
+
 export function GoalHabitExpertPage() {
   const queryClient = useQueryClient();
   const [showNewGoal, setShowNewGoal] = useState(false);
   const [guideTab, setGuideTab] = useState<'web' | 'telegram'>('web');
-  const [currentLevel, setCurrentLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
+  const [currentLevel, setCurrentLevel] = useState<string>('beginner');
+  const [goalType, setGoalType] = useState<'general' | 'language'>('general');
+  const [selectedLanguage, setSelectedLanguage] = useState<'english' | 'japanese' | 'chinese' | 'korean'>('english');
+  const [showRoadmap, setShowRoadmap] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedGoalSkills, setSelectedGoalSkills] = useState<string[]>([]);
   
   // Custom Optimization States
-  const [activeTab, setActiveTab] = useState<'daily' | 'goals' | 'skills' | 'guide'>('daily');
+  const [activeTab, setActiveTab] = useState<'daily' | 'goals' | 'skills' | 'guide' | 'train'>('daily');
   const [expandedGoalIds, setExpandedGoalIds] = useState<Record<string, boolean>>({});
 
+
   // ─── OBSIDIAN SKILLS STATES ───────────────────────────────────────────
-  const [skills, setSkills] = useState<SkillNote[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('javits_obsidian_skills');
-      if (saved) {
-        try {
-          return JSON.parse(saved);
-        } catch (e) {
-          console.error('Failed to parse saved skills:', e);
-        }
-      }
-    }
-    return DEFAULT_SKILL_NOTES;
+  const { data: skills = [], isLoading: skillsLoading } = useQuery({
+    queryKey: ['skills'],
+    queryFn: () => api.get<SkillNote[]>('/api/v1/skills'),
   });
 
-  const [activeSkillId, setActiveSkillId] = useState<string>(() => {
-    return skills[0]?.id || 'skill-reactjs';
+  const [activeSkillId, setActiveSkillId] = useState<string>('');
+
+  useEffect(() => {
+    if (skills && skills.length > 0) {
+      if (!activeSkillId || !skills.some(s => s.id === activeSkillId)) {
+        setActiveSkillId(skills[0]?.id || '');
+      }
+    } else {
+      setActiveSkillId('');
+    }
+  }, [skills, activeSkillId]);
+
+  // Expert training state
+  interface DbExpert {
+    id: string;
+    type: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE' | 'CUSTOM';
+    name: string;
+    prompt: string;
+    isEnabled: boolean;
+    isBuiltin: boolean;
+  }
+
+  const { data: expertsData, isLoading: expertsLoading } = useQuery({
+    queryKey: ['experts'],
+    queryFn: () => api.get<{ experts: DbExpert[] }>('/api/v1/experts'),
   });
+
+  const ghExpert = expertsData?.experts.find(e => e.type === 'GOAL_HABIT');
+
+  const [promptText, setPromptText] = useState('');
+  const [isEnabled, setIsEnabled] = useState(true);
+
+  useEffect(() => {
+    if (ghExpert) {
+      setPromptText(ghExpert.prompt);
+      setIsEnabled(ghExpert.isEnabled);
+    }
+  }, [ghExpert]);
+
+  const updateExpertMutation = useMutation({
+    mutationFn: (vars: { prompt: string; isEnabled: boolean }) =>
+      api.patch(`/api/v1/experts/${ghExpert!.id}`, vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experts'] });
+    },
+  });
+
+  const isChanged = ghExpert && (promptText !== ghExpert.prompt || isEnabled !== ghExpert.isEnabled);
+
+  const handleDiscard = () => {
+    if (ghExpert) {
+      setPromptText(ghExpert.prompt);
+      setIsEnabled(ghExpert.isEnabled);
+    }
+  };
+
 
   const [workspaceMode, setWorkspaceMode] = useState<'note' | 'graph'>('graph');
   const [showNewSkillModal, setShowNewSkillModal] = useState(false);
@@ -1025,47 +1994,101 @@ export function GoalHabitExpertPage() {
     setShowNewSkillModal(true);
   };
 
-  // Sync to local storage
-  useEffect(() => {
-    localStorage.setItem('javits_obsidian_skills', JSON.stringify(skills));
-  }, [skills]);
-
   const activeSkill = useMemo(() => {
     return skills.find(s => s.id === activeSkillId) || skills[0];
   }, [skills, activeSkillId]);
 
+  const toggleTask = useMutation({
+    mutationFn: ({ taskId, completed }: { taskId: string; completed: boolean }) =>
+      api.patch(`/api/v1/skills/tasks/${taskId}`, { completed }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['skills'] });
+    },
+  });
+
   const handleToggleTask = (subSkillId: string, taskId: string) => {
-    setSkills((prev) =>
-      prev.map((skill) => {
-        if (skill.id !== activeSkillId) return skill;
-        return {
-          ...skill,
-          subSkills: skill.subSkills.map((sub) => {
-            if (sub.id !== subSkillId) return sub;
-            return {
-              ...sub,
-              tasks: sub.tasks.map((task) => {
-                if (task.id !== taskId) return task;
-                return { ...task, completed: !task.completed };
-              }),
-            };
-          }),
-        };
-      })
-    );
+    if (!activeSkill) return;
+    const currentTask = activeSkill.subSkills
+      .find((sub) => sub.id === subSkillId)
+      ?.tasks.find((task) => task.id === taskId);
+    
+    if (currentTask) {
+      toggleTask.mutate({ taskId, completed: !currentTask.completed });
+    }
   };
+
+  const addSkillMutation = useMutation({
+    mutationFn: (data: Partial<SkillNote>) => api.post<SkillNote>('/api/v1/skills', data),
+    onSuccess: (newSkill) => {
+      queryClient.invalidateQueries({ queryKey: ['skills'] });
+      if (newSkill) {
+        setActiveSkillId(newSkill.id);
+      }
+      setWorkspaceMode('note');
+      setShowNewSkillModal(false);
+    },
+  });
+
+  const updateSkillMutation = useMutation({
+    mutationFn: ({ id, ...data }: Partial<SkillNote> & { id: string }) =>
+      api.patch<SkillNote>(`/api/v1/skills/${id}`, data),
+    onSuccess: (updatedSkill) => {
+      queryClient.invalidateQueries({ queryKey: ['skills'] });
+      if (updatedSkill) {
+        setActiveSkillId(updatedSkill.id);
+      }
+      setWorkspaceMode('note');
+      setShowNewSkillModal(false);
+      setEditingSkill(null);
+    },
+  });
+
+  const deleteSkillMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/api/v1/skills/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['skills'] });
+    },
+  });
+
+  const resetSkillsMutation = useMutation({
+    mutationFn: () => api.post<SkillNote[]>('/api/v1/skills/reset', {}),
+    onSuccess: (newSkills) => {
+      queryClient.invalidateQueries({ queryKey: ['skills'] });
+      if (newSkills && newSkills.length > 0) {
+        setActiveSkillId(newSkills[0]?.id || '');
+      }
+    },
+  });
+
+  const suggestSkillSubskills = useMutation({
+    mutationFn: (data: { title: string; description: string; level: string }) => 
+      api.post('/api/v1/skills/suggest', data),
+  });
 
 
   const startEditGoal = (goal: Goal) => {
     setEditingGoal(goal);
-    setCurrentLevel((goal.currentLevel as any) || 'beginner');
+    const lvl = goal.currentLevel || 'beginner';
+    if (lvl.startsWith('english_') || lvl.startsWith('japanese_') || lvl.startsWith('chinese_') || lvl.startsWith('korean_')) {
+      setGoalType('language');
+      const lang = lvl.split('_')[0] as 'english' | 'japanese' | 'chinese' | 'korean';
+      setSelectedLanguage(lang);
+      setCurrentLevel(lvl);
+    } else {
+      setGoalType('general');
+      setCurrentLevel(lvl);
+    }
+    setSelectedGoalSkills(goal.skillNotes?.map((s: any) => s.id) || []);
     setErrorMsg(null);
     setShowNewGoal(true);
   };
 
   const startNewGoal = () => {
     setEditingGoal(null);
+    setGoalType('general');
+    setSelectedLanguage('english');
     setCurrentLevel('beginner');
+    setSelectedGoalSkills([]);
     setErrorMsg(null);
     setShowNewGoal(true);
   };
@@ -1085,6 +2108,30 @@ export function GoalHabitExpertPage() {
   const { data: habits, isLoading: habitsLoading } = useQuery({
     queryKey: ['habits', 'daily'],
     queryFn: () => api.get<Habit[]>('/api/v1/habits'),
+  });
+
+  // Fetch today's checklist for first active goal
+  const activeGoal = goals?.find(g => g.status === 'ACTIVE') ?? null;
+  const { data: todayChecklist, isLoading: checklistLoading } = useQuery({
+    queryKey: ['goal-checklist', activeGoal?.id],
+    queryFn: () => api.get<GoalDailyChecklist>(`/api/v1/goals/${activeGoal!.id}/checklist`),
+    enabled: !!activeGoal,
+    staleTime: 1000 * 60 * 5, // 5 min — don't re-generate on every mount
+  });
+
+  const toggleChecklistTask = useMutation({
+    mutationFn: ({ taskId, completed }: { taskId: string; completed: boolean }) =>
+      api.patch(`/api/v1/goals/tasks/${taskId}`, { completed }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['goal-checklist', activeGoal?.id] });
+    },
+  });
+
+  const regenerateChecklist = useMutation({
+    mutationFn: () => api.post<GoalDailyChecklist>(`/api/v1/goals/${activeGoal!.id}/checklist`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['goal-checklist', activeGoal?.id] });
+    },
   });
 
   const addGoal = useMutation({
@@ -1214,6 +2261,9 @@ export function GoalHabitExpertPage() {
                 title: fd.get('title') as string,
                 description: fd.get('description') as string,
                 currentLevel,
+                startDate: fd.get('startDate') as string || null,
+                endDate: fd.get('endDate') as string || null,
+                skillIds: selectedGoalSkills,
               };
               if (editingGoal) {
                 updateGoal.mutate({ id: editingGoal.id, ...data });
@@ -1235,37 +2285,251 @@ export function GoalHabitExpertPage() {
                   defaultValue={editingGoal?.description || ''} 
                   placeholder="Bạn muốn đạt được điều gì cụ thể?" 
                 />
-                
-                <div className="space-y-2">
-                  <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
-                    Trình độ hiện tại của bạn
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'beginner', label: 'Mới bắt đầu', desc: 'Chưa có nền tảng' },
-                      { id: 'intermediate', label: 'Cơ bản', desc: 'Đã biết sơ qua' },
-                      { id: 'advanced', label: 'Nâng cao', desc: 'Đã có kinh nghiệm' },
-                    ].map((level) => (
-                      <button
-                        key={level.id}
-                        type="button"
-                        onClick={() => setCurrentLevel(level.id as any)}
-                        className={cn(
-                          "flex flex-col items-center justify-center p-3 rounded-lg border text-center transition-all duration-300 cursor-pointer",
-                          currentLevel === level.id
-                            ? "bg-moss/10 border-moss text-moss shadow-[0_0_12px_rgba(34,197,94,0.15)]"
-                            : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:text-ink hover:border-ink-faint/30"
-                        )}
-                      >
-                        <span className="font-sans text-[0.85rem] font-semibold">{level.label}</span>
-                        <span className="text-[0.6rem] opacity-75 mt-0.5">{level.desc}</span>
-                      </button>
-                    ))}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                      Ngày bắt đầu
+                    </label>
+                    <input
+                      type="date"
+                      name="startDate"
+                      defaultValue={editingGoal?.startDate ? editingGoal.startDate.split('T')[0] : ''}
+                      className="w-full font-sans text-ink rounded-[var(--radius-sm)] h-11 px-3.5 py-2 text-[0.95rem] bg-[oklch(1_0_0_/_0.03)] border border-[oklch(1_0_0_/_0.10)] focus:border-moss outline-none transition-colors"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                      Ngày kết thúc
+                    </label>
+                    <input
+                      type="date"
+                      name="endDate"
+                      defaultValue={editingGoal?.endDate ? editingGoal.endDate.split('T')[0] : ''}
+                      className="w-full font-sans text-ink rounded-[var(--radius-sm)] h-11 px-3.5 py-2 text-[0.95rem] bg-[oklch(1_0_0_/_0.03)] border border-[oklch(1_0_0_/_0.10)] focus:border-moss outline-none transition-colors"
+                    />
                   </div>
                 </div>
+                
+                <div className="space-y-3">
+                  <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                    Loại mục tiêu học tập
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGoalType('general');
+                        setCurrentLevel('beginner');
+                      }}
+                      className={cn(
+                        "h-10 px-4 rounded-lg border text-xs font-semibold transition-all cursor-pointer",
+                        goalType === 'general'
+                          ? "bg-moss/10 border-moss text-moss shadow-[0_0_12px_rgba(34,197,94,0.15)]"
+                          : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:text-ink"
+                      )}
+                    >
+                      🎯 Mục tiêu Chung
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGoalType('language');
+                        const defaultLevel = LANGUAGE_CONFIGS[selectedLanguage]?.levels[0]?.id || '';
+                        setCurrentLevel(defaultLevel);
+                      }}
+                      className={cn(
+                        "h-10 px-4 rounded-lg border text-xs font-semibold transition-all cursor-pointer",
+                        goalType === 'language'
+                          ? "bg-moss/10 border-moss text-moss shadow-[0_0_12px_rgba(34,197,94,0.15)]"
+                          : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:text-ink"
+                      )}
+                    >
+                      🗣️ Học Ngoại Ngữ
+                    </button>
+                  </div>
+                </div>
+
+                {goalType === 'general' ? (
+                  <div className="space-y-2">
+                    <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                      Trình độ hiện tại của bạn
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'beginner', label: 'Mới bắt đầu', desc: 'Chưa có nền tảng' },
+                        { id: 'intermediate', label: 'Cơ bản', desc: 'Đã biết sơ qua' },
+                        { id: 'advanced', label: 'Nâng cao', desc: 'Đã có kinh nghiệm' },
+                      ].map((level) => (
+                        <button
+                          key={level.id}
+                          type="button"
+                          onClick={() => setCurrentLevel(level.id as any)}
+                          className={cn(
+                            "flex flex-col items-center justify-center p-3 rounded-lg border text-center transition-all duration-300 cursor-pointer",
+                            currentLevel === level.id
+                              ? "bg-moss/10 border-moss text-moss shadow-[0_0_12px_rgba(34,197,94,0.15)]"
+                              : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:text-ink hover:border-ink-faint/30"
+                          )}
+                        >
+                          <span className="font-sans text-[0.85rem] font-semibold">{level.label}</span>
+                          <span className="text-[0.6rem] opacity-75 mt-0.5">{level.desc}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                        Chọn ngôn ngữ học tập
+                      </label>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(['english', 'japanese', 'chinese', 'korean'] as const).map((lang) => (
+                          <button
+                            key={lang}
+                            type="button"
+                            onClick={() => {
+                              setSelectedLanguage(lang);
+                              const defaultLevel = LANGUAGE_CONFIGS[lang]?.levels[0]?.id || '';
+                              setCurrentLevel(defaultLevel);
+                            }}
+                            className={cn(
+                              "h-9 px-1 rounded-lg border text-[0.7rem] font-semibold transition-all cursor-pointer text-center",
+                              selectedLanguage === lang
+                                ? "bg-moss/15 border-moss text-moss shadow-[0_0_8px_rgba(34,197,94,0.1)]"
+                                : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:text-ink"
+                            )}
+                          >
+                            {lang === 'english' ? '🇬🇧 Anh' : lang === 'japanese' ? '🇯🇵 Nhật' : lang === 'chinese' ? '🇨🇳 Trung' : '🇰🇷 Hàn'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                        Chọn trình độ hiện tại của bạn
+                      </label>
+                      <div className="max-h-[175px] overflow-y-auto space-y-1.5 border border-ink-faint/10 rounded-lg p-2 bg-paper-3/20 custom-scrollbar">
+                        {(LANGUAGE_CONFIGS[selectedLanguage]?.levels || []).map((lvl) => (
+                          <div
+                            key={lvl.id}
+                            onClick={() => setCurrentLevel(lvl.id)}
+                            className={cn(
+                              "flex items-center justify-between p-2 rounded-lg border cursor-pointer transition-all",
+                              currentLevel === lvl.id
+                                ? "bg-moss/10 border-moss text-moss shadow-[0_0_8px_rgba(34,197,94,0.05)]"
+                                : "bg-paper-3/40 border-ink-faint/10 text-ink-soft hover:bg-paper-3/60"
+                            )}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span className="font-bold text-xs bg-moss/20 px-1.5 py-0.5 rounded text-moss shrink-0 block mt-0.5">
+                                {lvl.label}
+                              </span>
+                              <div className="text-[0.72rem] leading-snug min-w-0">
+                                <div className="font-medium text-ink truncate">{lvl.desc}</div>
+                                <div className="text-ink-soft text-[0.65rem] mt-0.5">
+                                  Học: {lvl.studyTime} | Dự kiến đạt: {lvl.estTime}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
+
               <div className="space-y-4 flex flex-col justify-between">
-                <div className="rounded-lg bg-moss/5 border border-moss/10 p-4 text-sm text-ink-soft italic">
+                <div className="space-y-2 flex-1">
+                  <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1">
+                    Liên kết Kỹ năng hiện có
+                  </label>
+                  <div className="bg-paper-3/20 border border-[oklch(1_0_0_/_0.10)] rounded-lg p-3 max-h-[120px] overflow-y-auto space-y-1.5 custom-scrollbar">
+                    {skills.length === 0 ? (
+                      <p className="text-[0.75rem] text-ink-faint italic text-center py-2">Bạn chưa có Kỹ năng nào. Vui lòng tạo ở tab Kỹ năng trước.</p>
+                    ) : (
+                      skills.map((skill) => (
+                        <label key={skill.id} className="flex items-center gap-3 p-2 rounded hover:bg-paper-3/40 cursor-pointer transition-colors">
+                          <input 
+                            type="checkbox" 
+                            className="w-4 h-4 rounded border-ink-faint/30 text-moss bg-paper-3/50 focus:ring-moss/30 focus:ring-offset-0"
+                            checked={selectedGoalSkills.includes(skill.id)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedGoalSkills([...selectedGoalSkills, skill.id]);
+                              } else {
+                                setSelectedGoalSkills(selectedGoalSkills.filter(id => id !== skill.id));
+                              }
+                            }}
+                          />
+                          <span className="text-[0.85rem] font-sans flex-1">
+                            {skill.emoji} {skill.title}
+                          </span>
+                        </label>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Collapsible Roadmap reference section */}
+                <div className="border border-ink-faint/10 rounded-lg overflow-hidden font-sans">
+                  <button
+                    type="button"
+                    onClick={() => setShowRoadmap(!showRoadmap)}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 bg-paper-3/25 hover:bg-paper-3/40 text-[0.78rem] font-semibold text-ink transition-colors cursor-pointer"
+                  >
+                    <span>📊 Tham khảo Lộ trình & Độ khó chuẩn</span>
+                    <span className="text-[0.65rem]">{showRoadmap ? '▲' : '▼'}</span>
+                  </button>
+                  {showRoadmap && (
+                    <div className="p-3 bg-paper-3/10 border-t border-ink-faint/10 space-y-3.5 text-[0.72rem] leading-relaxed max-h-[220px] overflow-y-auto custom-scrollbar">
+                      <div>
+                        <div className="font-bold text-moss mb-1">⏱️ Từ con số 0 đến đi làm (Phổ biến)</div>
+                        <ul className="list-disc list-inside text-ink-soft space-y-0.5">
+                          <li><strong className="text-ink">Tiếng Anh (B2):</strong> 2–3h/ngày, 9–12 tháng</li>
+                          <li><strong className="text-ink">Tiếng Nhật (N2):</strong> 3–4h/ngày, 1–1.5 năm</li>
+                          <li><strong className="text-ink">Tiếng Trung (HSK5):</strong> 3–4h/ngày, 1–1.5 năm</li>
+                          <li><strong className="text-ink">Tiếng Hàn (TOPIK4):</strong> 3–4h/ngày, 1–1.5 năm</li>
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="font-bold text-ochre mb-1">🔥 Học cực nghiêm túc (Mức đi làm)</div>
+                        <ul className="list-disc list-inside text-ink-soft space-y-0.5">
+                          <li><strong className="text-ink">Tiếng Anh:</strong> 5–8h/ngày, đạt trong 4–6 tháng</li>
+                          <li><strong className="text-ink">Tiếng Nhật:</strong> 6–8h/ngày, đạt trong 9–12 tháng</li>
+                          <li><strong className="text-ink">Tiếng Trung & Hàn:</strong> 5–6h/ngày, đạt trong 6–9 tháng</li>
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="font-bold text-purple-400 mb-1">🎯 Độ khó & Tỷ lệ vượt qua (Mức đi làm)</div>
+                        <div className="grid grid-cols-3 gap-1 border-b border-ink-faint/10 pb-1 mb-1 font-mono text-[0.62rem] uppercase tracking-wider text-ink-faint">
+                          <span>Ngôn ngữ</span>
+                          <span>Độ khó</span>
+                          <span className="text-right">Tỷ lệ vượt qua</span>
+                        </div>
+                        {[
+                          { lang: 'English (B2)', difficulty: '1 (Dễ nhất)', rate: '30%' },
+                          { lang: 'Chinese (HSK5)', difficulty: '2 (Trung bình)', rate: '15%' },
+                          { lang: 'Korean (TOPIK4)', difficulty: '3 (Khó)', rate: '10%' },
+                          { lang: 'Japanese (N2)', difficulty: '4 (Cực khó)', rate: '5%' },
+                        ].map((d) => (
+                          <div key={d.lang} className="grid grid-cols-3 gap-1 py-0.5 text-ink-soft">
+                            <span className="font-semibold text-ink">{d.lang}</span>
+                            <span>{d.difficulty}</span>
+                            <span className="text-right text-moss font-bold">{d.rate}</span>
+                          </div>
+                        ))}
+                        <p className="mt-2 text-[0.65rem] italic text-ink-faint text-center">
+                          💡 Hãy cố gắng lọt vào nhóm tinh hoa chinh phục thành công ngôn ngữ này! 🚀
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-lg bg-moss/5 border border-moss/10 p-3 text-[0.75rem] text-ink-soft italic">
                   💡 Sau khi khởi tạo hoặc cập nhật, Expert sẽ đồng bộ lộ trình của bạn để hướng dẫn hiệu quả nhất.
                 </div>
                 <div className="flex gap-3 justify-end pt-6 items-center">
@@ -1384,6 +2648,7 @@ export function GoalHabitExpertPage() {
             { id: 'goals', label: '🎯 Lộ trình', count: goals?.length || 0 },
             { id: 'skills', label: '🧠 Kỹ năng (Obsidian)', count: skills.length },
             { id: 'guide', label: '📘 Hướng dẫn', count: null },
+            { id: 'train', label: '⚙️ Đào tạo', count: null },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -1453,7 +2718,96 @@ export function GoalHabitExpertPage() {
             </div>
           </Card>
 
-          {/* Daily Checklist */}
+          {/* AI Daily Practice Checklist */}
+          {activeGoal && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <SectionTitle eyebrow="ii · practice" title={`Checklist thực hành hôm nay`} />
+                <button
+                  onClick={() => regenerateChecklist.mutate()}
+                  disabled={regenerateChecklist.isPending || checklistLoading}
+                  className="text-[0.68rem] font-mono uppercase tracking-wider text-ink-soft hover:text-moss border border-ink-faint/20 hover:border-moss/50 px-3 py-1.5 rounded-lg transition-all disabled:opacity-40 cursor-pointer"
+                >
+                  {regenerateChecklist.isPending ? '⟳ Generating...' : '⟳ New Tasks'}
+                </button>
+              </div>
+
+              <Card className="glass border-gradient !p-0 overflow-hidden shadow-lg">
+                {checklistLoading || regenerateChecklist.isPending ? (
+                  <div className="p-10 text-center space-y-3">
+                    <div className="text-2xl animate-spin inline-block">⚡</div>
+                    <p className="font-mono text-[0.72rem] uppercase tracking-wider text-ink-soft animate-pulse">
+                      AI đang tạo checklist thực hành cho hôm nay...
+                    </p>
+                  </div>
+                ) : todayChecklist && todayChecklist.tasks.length > 0 ? (
+                  <>
+                    <div className="px-5 py-3 border-b border-ink-faint/10 flex items-center justify-between bg-moss/[0.03]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-moss text-sm">🎯</span>
+                        <span className="font-mono text-[0.65rem] uppercase tracking-wider text-moss font-semibold">
+                          {activeGoal.title}
+                        </span>
+                      </div>
+                      <span className="text-[0.65rem] font-mono text-ink-soft">
+                        {todayChecklist.tasks.filter(t => t.completed).length}/{todayChecklist.tasks.length} done
+                      </span>
+                    </div>
+                    <ul className="divide-y divide-ink-faint/10">
+                      {todayChecklist.tasks.map((task) => (
+                        <li
+                          key={task.id}
+                          className="flex items-start gap-4 px-5 py-4 group hover:bg-moss/[0.02] transition-all duration-200"
+                        >
+                          <button
+                            onClick={() => toggleChecklistTask.mutate({ taskId: task.id, completed: !task.completed })}
+                            className={cn(
+                              'mt-0.5 w-5 h-5 rounded-md border flex-shrink-0 flex items-center justify-center transition-all duration-300 cursor-pointer',
+                              task.completed
+                                ? 'bg-moss border-moss text-white shadow-[0_0_8px_rgba(34,197,94,0.3)]'
+                                : 'border-ink-faint/30 hover:border-moss bg-transparent'
+                            )}
+                          >
+                            {task.completed && (
+                              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3.5}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                              </svg>
+                            )}
+                          </button>
+                          <div className="flex-1 min-w-0">
+                            <span className={cn(
+                              'font-sans text-[0.9rem] leading-snug transition-all',
+                              task.completed ? 'line-through text-ink-soft' : 'text-ink'
+                            )}>
+                              {task.title}
+                            </span>
+                          </div>
+                          <span className="flex-shrink-0 font-mono text-[0.62rem] text-moss/70 bg-moss/5 px-2 py-0.5 rounded-full border border-moss/20 mt-0.5">
+                            ~{task.durationMinutes}m
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {/* Progress bar */}
+                    <div className="px-5 py-3 border-t border-ink-faint/10">
+                      <div className="h-1.5 bg-ink-faint/10 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-moss rounded-full transition-all duration-500"
+                          style={{ width: `${todayChecklist.tasks.length > 0 ? Math.round((todayChecklist.tasks.filter(t => t.completed).length / todayChecklist.tasks.length) * 100) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="p-10 text-center text-ink-soft font-serif italic text-sm">
+                    Nhấn "New Tasks" để AI tạo checklist thực hành hôm nay.
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
+          {/* Daily Habit Checklist */}
           <div className="space-y-4">
             <SectionTitle eyebrow="daily checklists" title="Nhiệm vụ hôm nay" />
 
@@ -1682,6 +3036,68 @@ export function GoalHabitExpertPage() {
         </div>
       )}
 
+      {activeTab === 'train' && (
+        <div className="space-y-6 animate-in fade-in duration-300">
+          <SectionTitle eyebrow="vi · train" title="Cấu hình & Đào tạo" />
+
+          {expertsLoading ? (
+            <div className="py-8 text-center text-ink-soft font-mono text-xs animate-pulse">Loading assistant settings...</div>
+          ) : !ghExpert ? (
+            <div className="py-8 text-center text-vermilion font-mono text-xs">Không tìm thấy cấu hình Trợ lý trong hệ thống.</div>
+          ) : (
+            <Card className="glass border-gradient p-6">
+              <CardHeader className="flex flex-row items-center justify-between border-b border-ink-faint/10 pb-3 mb-4 !px-0 !pt-0">
+                <div>
+                  <CardEyebrow>system prompt</CardEyebrow>
+                  <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
+                    {promptText.length} ký tự
+                  </span>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer font-mono text-[0.75rem] uppercase tracking-wider text-ink-soft select-none hover:text-ink transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={isEnabled}
+                    onChange={(e) => setIsEnabled(e.target.checked)}
+                    className="rounded border-ink-faint text-moss focus:ring-moss bg-transparent"
+                  />
+                  Hoạt động (Enabled)
+                </label>
+              </CardHeader>
+              <textarea
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                rows={10}
+                className={cn(
+                  'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
+                  'bg-paper-2/30 border border-ink-faint/10',
+                  'rounded-[var(--radius-sm)] p-4 resize-none',
+                  'focus:outline-none focus:border-moss transition-colors',
+                )}
+              />
+              <div className="mt-4 flex items-center justify-end gap-3">
+                <Button 
+                  variant="ghost" 
+                  size="sm" 
+                  onClick={handleDiscard}
+                  disabled={!isChanged || updateExpertMutation.isPending}
+                >
+                  Hủy thay đổi
+                </Button>
+                <Button 
+                  variant="seal" 
+                  size="sm" 
+                  onClick={() => updateExpertMutation.mutate({ prompt: promptText, isEnabled })}
+                  isLoading={updateExpertMutation.isPending}
+                  disabled={!isChanged}
+                >
+                  Lưu cấu hình
+                </Button>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
       {activeTab === 'skills' && (
         <div className="space-y-6 animate-in fade-in duration-300">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -1693,6 +3109,14 @@ export function GoalHabitExpertPage() {
             >
               + New Skill Note (.md)
             </Button>
+          </div>
+
+          <div className="space-y-4">
+            <GlobalSkillGraphView 
+              skills={skills} 
+              setActiveSkillId={setActiveSkillId} 
+              setWorkspaceMode={setWorkspaceMode} 
+            />
           </div>
 
           <div className="grid grid-cols-12 gap-6 items-start">
@@ -1713,42 +3137,48 @@ export function GoalHabitExpertPage() {
 
                 {/* File List */}
                 <div className="space-y-1.5 pl-4">
-                  {skills.map((s) => {
-                    const totalTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.length, 0);
-                    const completedTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.filter(t => t.completed).length, 0);
-                    const percent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+                  {skillsLoading ? (
+                    <div className="text-xs text-zinc-500 py-4 animate-pulse font-sans">Loading Vault...</div>
+                  ) : skills.length === 0 ? (
+                    <div className="text-xs text-zinc-500 py-4 font-sans">Vault is empty</div>
+                  ) : (
+                    skills.map((s) => {
+                      const totalTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.length, 0);
+                      const completedTasks = s.subSkills.reduce((sum, sub) => sum + sub.tasks.filter(t => t.completed).length, 0);
+                      const percent = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
-                    return (
-                      <button
-                        key={s.id}
-                        onClick={() => {
-                          setActiveSkillId(s.id);
-                          setWorkspaceMode('note');
-                        }}
-                        className={cn(
-                          "w-full text-left px-3 py-2 rounded-lg text-[0.75rem] flex items-center justify-between border transition-all cursor-pointer",
-                          activeSkillId === s.id
-                            ? "bg-purple-950/30 border-purple-800/80 text-purple-200 font-semibold"
-                            : "bg-transparent border-transparent text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-200"
-                        )}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <span>{s.emoji}</span>
-                          <span className="truncate">{s.title}.md</span>
-                        </div>
-                        <span className={cn(
-                          "text-[0.62rem] px-1.5 py-0.5 rounded-full font-bold font-mono",
-                          percent === 100
-                            ? "bg-green-950/60 text-green-400 border border-green-900/50"
-                            : percent > 0
-                            ? "bg-purple-950/60 text-purple-400 border border-purple-900/50"
-                            : "bg-zinc-900 text-zinc-500"
-                        )}>
-                          {percent}%
-                        </span>
-                      </button>
-                    );
-                  })}
+                      return (
+                        <button
+                          key={s.id}
+                          onClick={() => {
+                            setActiveSkillId(s.id);
+                            setWorkspaceMode('note');
+                          }}
+                          className={cn(
+                            "w-full text-left px-3 py-2 rounded-lg text-[0.75rem] flex items-center justify-between border transition-all cursor-pointer",
+                            activeSkillId === s.id
+                              ? "bg-purple-950/30 border-purple-800/80 text-purple-200 font-semibold"
+                              : "bg-transparent border-transparent text-zinc-400 hover:bg-zinc-900/30 hover:text-zinc-200"
+                          )}
+                        >
+                          <div className="flex items-center gap-2 truncate">
+                            <span>{s.emoji}</span>
+                            <span className="truncate">{s.title}.md</span>
+                          </div>
+                          <span className={cn(
+                            "text-[0.62rem] px-1.5 py-0.5 rounded-full font-bold font-mono",
+                            percent === 100
+                              ? "bg-green-950/60 text-green-400 border border-green-900/50"
+                              : percent > 0
+                              ? "bg-purple-950/60 text-purple-400 border border-purple-900/50"
+                              : "bg-zinc-900 text-zinc-500"
+                          )}>
+                            {percent}%
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
@@ -1758,14 +3188,14 @@ export function GoalHabitExpertPage() {
                   variant="ghost"
                   onClick={() => {
                     if (confirm("Bạn có chắc chắn muốn khôi phục toàn bộ Note kỹ năng về trạng thái mặc định ban đầu không? Mọi thay đổi của bạn sẽ bị xóa.")) {
-                      setSkills(DEFAULT_SKILL_NOTES);
-                      setActiveSkillId('skill-reactjs');
+                      resetSkillsMutation.mutate();
                     }
                   }}
                   className="w-full text-[0.68rem] text-zinc-500 hover:text-red-400 hover:bg-red-950/10 border-zinc-800/40"
                   size="sm"
+                  disabled={resetSkillsMutation.isPending}
                 >
-                  ♻️ Reset Vault
+                  {resetSkillsMutation.isPending ? "♻️ Resetting..." : "♻️ Reset Vault"}
                 </Button>
               </div>
             </div>
@@ -1807,21 +3237,14 @@ export function GoalHabitExpertPage() {
                     <button
                       onClick={() => {
                         if (confirm(`Bạn có chắc chắn muốn xóa kỹ năng "${activeSkill.title}" không? Hành động này không thể hoàn tác.`)) {
-                          setSkills((prev) => {
-                            const next = prev.filter((s) => s.id !== activeSkill.id);
-                            if (next.length > 0 && next[0]) {
-                              setActiveSkillId(next[0].id);
-                            } else {
-                              setActiveSkillId('');
-                            }
-                            return next;
-                          });
+                          deleteSkillMutation.mutate(activeSkill.id);
                         }
                       }}
-                      className="px-2.5 py-1 rounded text-[0.68rem] font-semibold border border-red-900/50 bg-red-950/10 text-red-400 hover:bg-red-950/20 transition-colors cursor-pointer"
+                      disabled={deleteSkillMutation.isPending}
+                      className="px-2.5 py-1 rounded text-[0.68rem] font-semibold border border-red-900/50 bg-red-950/10 text-red-400 hover:bg-red-950/20 transition-colors cursor-pointer disabled:opacity-50"
                       title="Xóa Note kỹ năng này"
                     >
-                      🗑️ Xóa
+                      {deleteSkillMutation.isPending ? "🗑️ Xóa..." : "🗑️ Xóa"}
                     </button>
                   </div>
                 ) : (
@@ -1844,12 +3267,12 @@ export function GoalHabitExpertPage() {
                     <Button
                       variant="ghost"
                       onClick={() => {
-                        setSkills(DEFAULT_SKILL_NOTES);
-                        setActiveSkillId('skill-reactjs');
+                        resetSkillsMutation.mutate();
                       }}
                       className="text-xs border-zinc-800 hover:bg-zinc-900/45 text-zinc-300"
+                      disabled={resetSkillsMutation.isPending}
                     >
-                      ♻️ Khôi phục Mặc định
+                      {resetSkillsMutation.isPending ? "♻️ Khôi phục..." : "♻️ Khôi phục Mặc định"}
                     </Button>
                     <Button
                       variant="seal"
@@ -1889,8 +3312,8 @@ export function GoalHabitExpertPage() {
                   </div>
 
                   {/* View Content Workspace */}
-                  <div className="p-6">
-                    {workspaceMode === 'note' ? (
+                  <div className="p-6 font-sans">
+                    {workspaceMode === 'note' && (
                       <div className="space-y-6">
                         {/* YAML Properties Frontmatter */}
                         <div className="rounded-xl border border-zinc-800 bg-zinc-900/30 p-4 backdrop-blur-md">
@@ -2024,7 +3447,8 @@ export function GoalHabitExpertPage() {
                           </div>
                         </div>
                       </div>
-                    ) : (
+                    )}
+                    {workspaceMode === 'graph' && (
                       <div className="space-y-4">
                         {activeSkill && (
                           <SkillGraphView skill={activeSkill} onToggleTask={handleToggleTask} />
@@ -2061,6 +3485,7 @@ export function GoalHabitExpertPage() {
               const tags = tagsInput.split(',').map(t => t.trim()).filter(Boolean);
               const description = fd.get('skillDesc') as string || '';
               const contentMarkdown = fd.get('skillMarkdown') as string || '';
+              const goalId = fd.get('skillGoalId') as string || null;
 
               // Gather old tasks' completion state to preserve them
               const oldTasksMap = new Map<string, boolean>();
@@ -2075,10 +3500,8 @@ export function GoalHabitExpertPage() {
               // Parse custom markdown structure
               const parseMarkdownInput = (text: string) => {
                 const lines = text.split('\n');
-                const subSkillsList: SubSkill[] = [];
-                let currentSubSkill: SubSkill | null = null;
-                let subIdx = 0;
-                let taskIdx = 0;
+                const subSkillsList: any[] = [];
+                let currentSubSkill: any = null;
 
                 lines.forEach((line) => {
                   const trimmed = line.trim();
@@ -2088,14 +3511,12 @@ export function GoalHabitExpertPage() {
                     const taskTitle = trimmed.substring(1).trim();
                     if (currentSubSkill && taskTitle) {
                       currentSubSkill.tasks.push({
-                        id: `task-custom-${Date.now()}-${taskIdx++}`,
                         title: taskTitle,
                         completed: oldTasksMap.get(taskTitle) || false,
                       });
                     }
                   } else {
                     currentSubSkill = {
-                      id: `sub-custom-${Date.now()}-${subIdx++}`,
                       title: trimmed,
                       tasks: [],
                     };
@@ -2109,37 +3530,26 @@ export function GoalHabitExpertPage() {
               const parsedSubSkills = parseMarkdownInput(contentMarkdown);
 
               if (editingSkill) {
-                const updatedNote: SkillNote = {
-                  ...editingSkill,
+                updateSkillMutation.mutate({
+                  id: editingSkill.id,
                   title,
                   emoji,
                   tags,
                   level,
                   description,
+                  goalId,
                   subSkills: parsedSubSkills,
-                };
-                setSkills(prev => prev.map(s => s.id === editingSkill.id ? updatedNote : s));
-                if (activeSkillId === editingSkill.id) {
-                  setActiveSkillId(updatedNote.id);
-                }
-                setWorkspaceMode('note');
-                setShowNewSkillModal(false);
-                setEditingSkill(null);
+                });
               } else {
-                const newNote: SkillNote = {
-                  id: `skill-custom-${Date.now()}`,
+                addSkillMutation.mutate({
                   title,
                   emoji,
                   tags,
                   level,
                   description,
+                  goalId,
                   subSkills: parsedSubSkills,
-                };
-
-                setSkills(prev => [...prev, newNote]);
-                setActiveSkillId(newNote.id);
-                setWorkspaceMode('note');
-                setShowNewSkillModal(false);
+                });
               }
             }} className="space-y-4">
               <div className="grid grid-cols-3 gap-4">
@@ -2190,6 +3600,22 @@ export function GoalHabitExpertPage() {
               </div>
 
               <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-purple-400 mb-1">Mục tiêu liên kết (Không bắt buộc)</label>
+                <select
+                  name="skillGoalId"
+                  defaultValue={editingSkill?.goalId || ''}
+                  className="w-full font-sans text-white rounded-lg h-10 px-3.5 bg-zinc-900 border border-zinc-800 focus:border-purple-500 outline-none transition-all"
+                >
+                  <option value="" className="bg-zinc-950">Không liên kết mục tiêu</option>
+                  {goals?.map((g) => (
+                    <option key={g.id} value={g.id} className="bg-zinc-950">
+                      {g.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-purple-400 mb-1">Mô tả định hướng kỹ năng</label>
                 <textarea
                   name="skillDesc"
@@ -2203,7 +3629,45 @@ export function GoalHabitExpertPage() {
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-purple-400 mb-1.5 flex items-center justify-between">
                   <span>Kỹ năng nhỏ & Task (Định dạng Markdown)</span>
-                  <span className="text-[0.62rem] text-zinc-500 font-normal normal-case">Tên kỹ năng nhỏ viết thường · Task bắt đầu bằng dấu gạch ngang (-)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[0.62rem] text-zinc-500 font-normal normal-case">Tên kỹ năng nhỏ viết thường · Task bắt đầu bằng dấu gạch ngang (-)</span>
+                    <Button 
+                      variant="ghost" 
+                      size="sm" 
+                      type="button"
+                      className="h-6 px-2 text-[0.62rem] bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 border border-purple-500/30"
+                      isLoading={suggestSkillSubskills.isPending}
+                      onClick={() => {
+                        const title = (document.querySelector('input[name="skillTitle"]') as HTMLInputElement)?.value;
+                        const description = (document.querySelector('textarea[name="skillDesc"]') as HTMLTextAreaElement)?.value;
+                        const level = (document.querySelector('select[name="skillLevel"]') as HTMLSelectElement)?.value;
+                        
+                        if (!title) {
+                          alert('Vui lòng nhập tên kỹ năng trước khi dùng AI gợi ý!');
+                          return;
+                        }
+
+                        suggestSkillSubskills.mutate({ title, description, level }, {
+                          onSuccess: (res: any) => {
+                            const mdInput = document.querySelector('textarea[name="skillMarkdown"]') as HTMLTextAreaElement;
+                            if (mdInput) {
+                              const existing = mdInput.value.trim();
+                              if (existing !== '') {
+                                mdInput.value = existing + '\n\n' + res.data.markdown;
+                              } else {
+                                mdInput.value = res.data.markdown;
+                              }
+                            }
+                          },
+                          onError: (err: any) => {
+                            alert(`Lỗi khi gọi AI: ${err.message}`);
+                          }
+                        });
+                      }}
+                    >
+                      ✨ Gợi ý bằng AI
+                    </Button>
+                  </div>
                 </label>
                 <textarea
                   name="skillMarkdown"
@@ -2334,12 +3798,38 @@ function GoalCard({
       queryClient.invalidateQueries({ queryKey: ['habits', 'daily'] });
       queryClient.invalidateQueries({ queryKey: ['goals'] });
     },
+    onError: (err: any) => {
+      alert(`Lỗi khi tạo thói quen AI: ${err.message || 'Vui lòng thử lại sau.'}`);
+    }
   });
 
   const levelLabels: Record<string, string> = {
     beginner: 'Beginner 🌟',
     intermediate: 'Intermediate 🚀',
     advanced: 'Advanced 🔥',
+    english_a1: 'English A1 🇬🇧',
+    english_a2: 'English A2 🇬🇧',
+    english_b1: 'English B1 🇬🇧',
+    english_b2: 'English B2 🇬🇧',
+    english_c1: 'English C1 🇬🇧',
+    english_c2: 'English C2 🇬🇧',
+    japanese_n5: 'Japanese N5 🇯🇵',
+    japanese_n4: 'Japanese N4 🇯🇵',
+    japanese_n3: 'Japanese N3 🇯🇵',
+    japanese_n2: 'Japanese N2 🇯🇵',
+    japanese_n1: 'Japanese N1 🇯🇵',
+    chinese_hsk1: 'Chinese HSK1 🇨🇳',
+    chinese_hsk2: 'Chinese HSK2 🇨🇳',
+    chinese_hsk3: 'Chinese HSK3 🇨🇳',
+    chinese_hsk4: 'Chinese HSK4 🇨🇳',
+    chinese_hsk5: 'Chinese HSK5 🇨🇳',
+    chinese_hsk6: 'Chinese HSK6 🇨🇳',
+    korean_topik1: 'Korean TOPIK1 🇰🇷',
+    korean_topik2: 'Korean TOPIK2 🇰🇷',
+    korean_topik3: 'Korean TOPIK3 🇰🇷',
+    korean_topik4: 'Korean TOPIK4 🇰🇷',
+    korean_topik5: 'Korean TOPIK5 🇰🇷',
+    korean_topik6: 'Korean TOPIK6 🇰🇷',
   };
 
   return (

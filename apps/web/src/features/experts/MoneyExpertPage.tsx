@@ -1,13 +1,11 @@
 import { Card, CardEyebrow, CardHeader, CardTitle } from '@/shared/ui/Card';
 import { Marginalia } from '@/shared/ui/Marginalia';
 import { Button } from '@/shared/ui/Button';
+import { Input } from '@/shared/ui/Input';
 import { formatMoney } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/cn';
 import { BackTrail, SectionTitle } from './ExpertChrome';
-import {
-  DEFAULT_PROMPTS,
-  EXPERTS,
-} from './mock';
+import { EXPERTS } from './mock';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/shared/lib/api';
@@ -21,6 +19,8 @@ interface BudgetStatus {
   budgetCap: number | null;
   percentUsed: number | null;
   isOverBudget: boolean;
+  targetPercent: number | null;
+  categoryIcon: string | null;
 }
 
 interface MonthlyFinancialSummary {
@@ -35,8 +35,16 @@ interface MonthlyFinancialSummary {
 
 import { ChatBox } from '@/shared/ui/ChatBox';
 
+interface DbExpert {
+  id: string;
+  type: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE' | 'CUSTOM';
+  name: string;
+  prompt: string;
+  isEnabled: boolean;
+  isBuiltin: boolean;
+}
+
 const money = EXPERTS.find((e) => e.type === 'money')!;
-const DEFAULT_PROMPT = DEFAULT_PROMPTS.money;
 
 export function MoneyExpertPage() {
   const queryClient = useQueryClient();
@@ -44,6 +52,41 @@ export function MoneyExpertPage() {
     queryKey: ['money', 'summary'],
     queryFn: () => api.get<MonthlyFinancialSummary>('/api/v1/money/summary'),
   });
+
+  const { data: expertsData, isLoading: expertsLoading } = useQuery({
+    queryKey: ['experts'],
+    queryFn: () => api.get<{ experts: DbExpert[] }>('/api/v1/experts'),
+  });
+
+  const moneyExpert = expertsData?.experts.find(e => e.type === 'MONEY');
+
+  const [promptText, setPromptText] = useState('');
+  const [isEnabled, setIsEnabled] = useState(true);
+
+  useEffect(() => {
+    if (moneyExpert) {
+      setPromptText(moneyExpert.prompt);
+      setIsEnabled(moneyExpert.isEnabled);
+    }
+  }, [moneyExpert]);
+
+  const updateExpertMutation = useMutation({
+    mutationFn: (vars: { prompt: string; isEnabled: boolean }) =>
+      api.patch(`/api/v1/experts/${moneyExpert!.id}`, vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experts'] });
+    },
+  });
+
+  const isChanged = moneyExpert && (promptText !== moneyExpert.prompt || isEnabled !== moneyExpert.isEnabled);
+
+  const handleDiscard = () => {
+    if (moneyExpert) {
+      setPromptText(moneyExpert.prompt);
+      setIsEnabled(moneyExpert.isEnabled);
+    }
+  };
+
 
   const updateBudgetMutation = useMutation({
     mutationFn: (vars: { categoryId: string; amount: number }) =>
@@ -60,6 +103,111 @@ export function MoneyExpertPage() {
       queryClient.invalidateQueries({ queryKey: ['money', 'summary'] });
     },
   });
+
+  const createCategoryMutation = useMutation({
+    mutationFn: (vars: { name: string; icon: string; targetPercent?: number; budgetCap?: number }) =>
+      api.post('/api/v1/money/categories', vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['money', 'summary'] });
+    },
+  });
+
+  const updateCategoryMutation = useMutation({
+    mutationFn: (vars: { id: string; name?: string; icon?: string; targetPercent?: number; budgetCap?: number | null }) =>
+      api.patch(`/api/v1/money/categories/${vars.id}`, vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['money', 'summary'] });
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (id: string) =>
+      api.delete(`/api/v1/money/categories/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['money', 'summary'] });
+    },
+  });
+
+  // Modal & Form state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  
+  const [formName, setFormName] = useState('');
+  const [formIcon, setFormIcon] = useState('📦');
+  const [formTargetPercent, setFormTargetPercent] = useState<number | ''>('');
+  const [formBudgetCap, setFormBudgetCap] = useState<number | ''>('');
+  const [formError, setFormError] = useState('');
+
+  const handleOpenCreate = () => {
+    setModalMode('create');
+    setSelectedCategoryId(null);
+    setFormName('');
+    setFormIcon('📦');
+    setFormTargetPercent('');
+    setFormBudgetCap('');
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const handleOpenEdit = (b: BudgetStatus) => {
+    setModalMode('edit');
+    setSelectedCategoryId(b.categoryId);
+    setFormName(b.categoryName);
+    setFormIcon(b.categoryIcon || '📦');
+    setFormTargetPercent(b.targetPercent !== null ? b.targetPercent : '');
+    setFormBudgetCap(b.budgetCap !== null ? b.budgetCap : '');
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+
+    if (!formName.trim()) {
+      setFormError('Tên hạng mục không được để trống');
+      return;
+    }
+
+    const targetPercentVal = formTargetPercent === '' ? 0 : Number(formTargetPercent);
+    const budgetCapVal = formBudgetCap === '' ? null : Number(formBudgetCap);
+
+    try {
+      if (modalMode === 'create') {
+        await createCategoryMutation.mutateAsync({
+          name: formName.trim(),
+          icon: formIcon.trim() || '📦',
+          targetPercent: targetPercentVal,
+          budgetCap: budgetCapVal ?? undefined,
+        });
+      } else {
+        if (!selectedCategoryId) return;
+        await updateCategoryMutation.mutateAsync({
+          id: selectedCategoryId,
+          name: formName.trim(),
+          icon: formIcon.trim() || '📦',
+          targetPercent: targetPercentVal,
+          budgetCap: budgetCapVal,
+        });
+      }
+      setModalOpen(false);
+    } catch (err: any) {
+      setFormError(err.message || 'Đã xảy ra lỗi, vui lòng thử lại');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedCategoryId) return;
+    if (window.confirm('Bạn có chắc chắn muốn xóa hạng mục này? Mọi chi tiêu thuộc hạng mục này sẽ được chuyển thành "Chưa phân loại".')) {
+      try {
+        await deleteCategoryMutation.mutateAsync(selectedCategoryId);
+        setModalOpen(false);
+      } catch (err: any) {
+        setFormError(err.message || 'Không thể xóa hạng mục');
+      }
+    }
+  };
 
   const summary = data || { todayTotal: 0, totalSpent: 0, totalBudget: 0, totalRemaining: 0, categories: [], totalIncome: 0 };
   const totalIncome = summary.totalIncome || 0;
@@ -260,7 +408,17 @@ export function MoneyExpertPage() {
 
       {/* === Section 2: Ngân sách === */}
       <section className="space-y-6">
-        <SectionTitle eyebrow="ii · ngân sách" title="Budget bars" />
+        <div className="flex items-end justify-between">
+          <SectionTitle eyebrow="ii · ngân sách" title="Budget bars" />
+          <Button 
+            variant="outline" 
+            size="sm" 
+            onClick={handleOpenCreate}
+            className="flex items-center gap-1.5"
+          >
+            <span className="text-[1.1rem] font-bold">+</span> Thêm hạng mục
+          </Button>
+        </div>
 
         <Card className="!p-0 overflow-hidden">
           {isLoading ? (
@@ -274,6 +432,7 @@ export function MoneyExpertPage() {
                   <BudgetBar 
                     row={b} 
                     onSave={(val) => updateBudgetMutation.mutate({ categoryId: b.categoryId, amount: val })}
+                    onEdit={() => handleOpenEdit(b)}
                   />
                 </li>
               ))}
@@ -290,33 +449,61 @@ export function MoneyExpertPage() {
       <section className="space-y-6">
         <SectionTitle eyebrow="iii · train" title="Voice & instructions" />
 
-        <Card>
-          <CardHeader>
-            <CardEyebrow>system prompt</CardEyebrow>
-            <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
-              {DEFAULT_PROMPT.length} chars
-            </span>
-          </CardHeader>
-          <textarea
-            readOnly
-            defaultValue={DEFAULT_PROMPT}
-            rows={8}
-            className={cn(
-              'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
-              'bg-[oklch(1_0_0_/_0.02)] border border-[oklch(1_0_0_/_0.08)]',
-              'rounded-[var(--radius-sm)] p-4 resize-none',
-              'focus:outline-none focus:border-vermilion',
-            )}
-          />
-          <div className="mt-4 flex items-center justify-end gap-3">
-            <Button variant="ghost" size="sm" disabled>
-              Discard
-            </Button>
-            <Button variant="seal" size="sm" disabled>
-              Save (api soon)
-            </Button>
-          </div>
-        </Card>
+        {expertsLoading ? (
+          <div className="py-8 text-center text-ink-soft font-mono text-xs animate-pulse">Loading assistant settings...</div>
+        ) : !moneyExpert ? (
+          <div className="py-8 text-center text-vermilion font-mono text-xs">Không tìm thấy cấu hình Trợ lý trong hệ thống.</div>
+        ) : (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between border-b border-[oklch(1_0_0_/_0.04)] pb-3 mb-3">
+              <div>
+                <CardEyebrow>system prompt</CardEyebrow>
+                <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
+                  {promptText.length} chars
+                </span>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer font-mono text-[0.75rem] uppercase tracking-wider text-ink-soft select-none hover:text-ink transition-colors">
+                <input
+                  type="checkbox"
+                  checked={isEnabled}
+                  onChange={(e) => setIsEnabled(e.target.checked)}
+                  className="rounded border-ink/10 text-vermilion focus:ring-vermilion"
+                />
+                Hoạt động (Enabled)
+              </label>
+            </CardHeader>
+            <textarea
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              rows={8}
+              className={cn(
+                'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
+                'bg-[oklch(1_0_0_/_0.02)] border border-[oklch(1_0_0_/_0.08)]',
+                'rounded-[var(--radius-sm)] p-4 resize-none',
+                'focus:outline-none focus:border-vermilion',
+              )}
+            />
+            <div className="mt-4 flex items-center justify-end gap-3">
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                onClick={handleDiscard}
+                disabled={!isChanged || updateExpertMutation.isPending}
+              >
+                Hủy thay đổi
+              </Button>
+              <Button 
+                variant="seal" 
+                size="sm" 
+                onClick={() => updateExpertMutation.mutate({ prompt: promptText, isEnabled })}
+                isLoading={updateExpertMutation.isPending}
+                disabled={!isChanged}
+              >
+                Lưu cấu hình
+              </Button>
+            </div>
+          </Card>
+        )}
       </section>
 
       <div className="rule font-mono text-[0.65rem] uppercase tracking-[0.2em]">
@@ -337,6 +524,7 @@ export function MoneyExpertPage() {
           <ChatBox 
             title="Money Advisor Chat"
             placeholder="Ví dụ: Tháng này mình còn bao nhiêu tiền cho ăn uống?"
+            expertType="MONEY"
           />
         </div>
         <Marginalia number="01" className="col-span-12 md:col-span-4">
@@ -344,6 +532,117 @@ export function MoneyExpertPage() {
           đề xuất con số kế tiếp.
         </Marginalia>
       </div>
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-paper/60 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="absolute inset-0 cursor-pointer" onClick={() => setModalOpen(false)} />
+          
+          <div className="relative w-full max-w-md bg-paper border border-ink/10 rounded-[var(--radius)] shadow-2xl p-6 overflow-hidden animate-in scale-in duration-200 flex flex-col gap-5 z-10">
+            <div className="flex items-center justify-between border-b border-[oklch(1_0_0_/_0.06)] pb-3">
+              <h3 className="font-display font-semibold text-[1.25rem] text-ink">
+                {modalMode === 'create' ? 'Tạo hạng mục mới' : 'Chỉnh sửa hạng mục'}
+              </h3>
+              <button 
+                onClick={() => setModalOpen(false)} 
+                className="text-ink-soft hover:text-vermilion transition-colors cursor-pointer text-lg font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
+            {formError && (
+              <div className="text-[0.8rem] text-vermilion bg-vermilion/5 border border-vermilion/20 rounded p-3 font-medium">
+                ⚠️ {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSave} className="space-y-4">
+              <div className="grid grid-cols-4 gap-4">
+                <div className="col-span-1">
+                  <label className="block font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft pl-1 mb-1.5">
+                    Emoji
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={formIcon}
+                    onChange={(e) => setFormIcon(e.target.value)}
+                    className="w-full text-center font-sans text-ink rounded-[var(--radius-sm)] h-11 border border-[oklch(1_0_0_/_0.10)] focus:border-vermilion outline-none bg-[oklch(1_0_0_/_0.03)] text-[1.2rem]"
+                  />
+                </div>
+                <div className="col-span-3">
+                  <Input
+                    label="Tên hạng mục"
+                    placeholder="Ví dụ: Ăn uống, Giải trí..."
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <Input
+                  label="Ngân sách (₫)"
+                  placeholder="Chưa đặt"
+                  type="text"
+                  value={formBudgetCap !== '' ? Number(formBudgetCap).toLocaleString('vi-VN') : ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9]/g, '');
+                    setFormBudgetCap(raw === '' ? '' : Number(raw));
+                  }}
+                />
+                <Input
+                  label="Tỷ lệ thu nhập (%)"
+                  placeholder="Ví dụ: 20"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={formTargetPercent}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormTargetPercent(val === '' ? '' : Number(val));
+                  }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-4 border-t border-[oklch(1_0_0_/_0.06)] mt-2">
+                <div>
+                  {modalMode === 'edit' && !summary.categories.find(c => c.categoryId === selectedCategoryId)?.categoryCode && (
+                    <Button 
+                      type="button" 
+                      variant="danger" 
+                      size="sm" 
+                      onClick={handleDelete}
+                      isLoading={deleteCategoryMutation.isPending}
+                    >
+                      Xóa hạng mục
+                    </Button>
+                  )}
+                </div>
+                
+                <div className="flex items-center gap-3">
+                  <Button 
+                    type="button" 
+                    variant="ghost" 
+                    size="sm" 
+                    onClick={() => setModalOpen(false)}
+                  >
+                    Hủy
+                  </Button>
+                  <Button 
+                    type="submit" 
+                    variant="seal" 
+                    size="sm"
+                    isLoading={createCategoryMutation.isPending || updateCategoryMutation.isPending}
+                  >
+                    Lưu lại
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </article>
   );
 }
@@ -412,17 +711,35 @@ function ReportCard({
 function BudgetBar({ 
   row,
   onSave,
+  onEdit,
 }: { 
   row: BudgetStatus;
   onSave: (val: number) => void;
+  onEdit: () => void;
 }) {
   const limit = row.budgetCap || 1; // avoid division by zero
   const pct = row.budgetCap ? Math.min(100, (row.spent / limit) * 100) : 0;
   const over = row.isOverBudget;
   return (
     <div className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <span className="font-serif italic text-ink text-[1.05rem]">{row.categoryName}</span>
+      <div className="flex items-baseline justify-between group">
+        <div className="flex items-center gap-2">
+          <span className="text-[1.1rem]" role="img" aria-label={row.categoryName}>
+            {row.categoryIcon || '📦'}
+          </span>
+          <span className="font-serif italic text-ink text-[1.05rem]">{row.categoryName}</span>
+          {row.categoryId !== 'uncategorized' && (
+            <button
+              onClick={onEdit}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-0.5 text-ink-soft hover:text-vermilion cursor-pointer"
+              title="Chỉnh sửa hạng mục"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+              </svg>
+            </button>
+          )}
+        </div>
         <div className="font-mono text-[0.78rem] text-ink-soft tabular-nums flex items-baseline gap-1">
           <span className={over ? 'text-vermilion' : 'text-ink'}>{formatMoney(row.spent)}</span>
           <span className="text-ink-faint">/</span>

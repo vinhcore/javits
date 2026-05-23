@@ -155,6 +155,100 @@ class McpClient:
 
         return envelope.get("data")
 
+    async def poll_reminders(self) -> Any:
+        """POST ``/api/mcp/cron/reminders`` to evaluate due reminders.
+        Returns a list of messages to send.
+        """
+        path = "/api/mcp/cron/reminders"
+        body = "{}"
+        timestamp = str(int(time.time() * 1000))
+        signature = _sign("POST", path, body, timestamp)
+
+        headers = {
+            "content-type": "application/json",
+            "X-Key-Id": settings.bot_internal_api_key_id,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        url = f"{self.base_url}{path}"
+
+        logger.debug("mcp.poll_reminders")
+
+        try:
+            resp = await self._client.post(
+                url, content=body.encode("utf-8"), headers=headers
+            )
+        except httpx.HTTPError as e:
+            logger.error("mcp.network_error", path=path, error=str(e))
+            raise McpError(0, "NETWORK_ERROR", str(e)) from e
+
+        try:
+            envelope = resp.json()
+        except ValueError as e:
+            raise McpError(
+                resp.status_code,
+                "INVALID_RESPONSE",
+                resp.text[:200] if resp.text else "non-json body",
+            ) from e
+
+        if not isinstance(envelope, dict) or not envelope.get("ok"):
+            err = (envelope.get("error") if isinstance(envelope, dict) else {}) or {}
+            raise McpError(
+                resp.status_code,
+                err.get("code") or "UNKNOWN",
+                err.get("message") or "Unknown error",
+                err.get("details"),
+            )
+
+        return envelope.get("data")
+
+    async def poll_gmail(self) -> Any:
+        """POST ``/api/mcp/cron/gmail`` to evaluate daily Gmail summaries.
+        Returns a list of messages to send.
+        """
+        path = "/api/mcp/cron/gmail"
+        body = "{}"
+        timestamp = str(int(time.time() * 1000))
+        signature = _sign("POST", path, body, timestamp)
+
+        headers = {
+            "content-type": "application/json",
+            "X-Key-Id": settings.bot_internal_api_key_id,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        url = f"{self.base_url}{path}"
+
+        logger.debug("mcp.poll_gmail")
+
+        try:
+            resp = await self._client.post(
+                url, content=body.encode("utf-8"), headers=headers
+            )
+        except httpx.HTTPError as e:
+            logger.error("mcp.network_error", path=path, error=str(e))
+            raise McpError(0, "NETWORK_ERROR", str(e)) from e
+
+        try:
+            envelope = resp.json()
+        except ValueError as e:
+            raise McpError(
+                resp.status_code,
+                "INVALID_RESPONSE",
+                resp.text[:200] if resp.text else "non-json body",
+            ) from e
+
+        if not isinstance(envelope, dict) or not envelope.get("ok"):
+            err = (envelope.get("error") if isinstance(envelope, dict) else {}) or {}
+            raise McpError(
+                resp.status_code,
+                err.get("code") or "UNKNOWN",
+                err.get("message") or "Unknown error",
+                err.get("details"),
+            )
+
+        return envelope.get("data")
+
     async def close(self) -> None:
         await self._client.aclose()
 

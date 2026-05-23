@@ -45,9 +45,31 @@ model User {
   tasks         Task[]
   goals         Goal[]
   habits        Habit[]
+  goalDailyChecklists GoalDailyChecklist[]
   conciergeEvents ConciergeEvent[]
+  reminders     Reminder[]
+  skillNotes    SkillNote[]
+  googleConnection GoogleConnection?
 
   @@map("users")
+}
+
+model Reminder {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  time        String   // "HH:mm" format, e.g. "08:00"
+  daysOfWeek  Int[]    // e.g. [1, 2, 3, 4, 5] where 1 is Monday
+  startDate   DateTime?
+  endDate     DateTime?
+  isActive    Boolean  @default(true)
+  lastSentAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+  @@map("reminders")
 }
 
 model TelegramLink {
@@ -275,21 +297,58 @@ enum BudgetPeriod {
 // ---------------------------------------------------------------------
 
 model Goal {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @db.Uuid
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title       String
-  description String?
-  status      GoalStatus @default(ACTIVE)
+  id           String     @id @default(uuid()) @db.Uuid
+  userId       String     @db.Uuid
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  status       GoalStatus @default(ACTIVE)
   currentLevel String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  startDate    DateTime?
+  endDate      DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
-  projects Project[]
-  habits   Habit[]
+  projects    Project[]
+  habits      Habit[]
+  skillNotes  SkillNote[]
+  checklists  GoalDailyChecklist[]
 
   @@index([userId])
   @@map("goals")
+}
+
+model GoalDailyChecklist {
+  id        String   @id @default(uuid()) @db.Uuid
+  goalId    String   @db.Uuid
+  goal      Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+  lastNaggedAt DateTime?
+
+  tasks     GoalDailyTask[]
+
+  @@unique([goalId, date])
+  @@index([userId, date])
+  @@map("goal_daily_checklists")
+}
+
+model GoalDailyTask {
+  id              String             @id @default(uuid()) @db.Uuid
+  checklistId     String             @db.Uuid
+  checklist       GoalDailyChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  title           String
+  durationMinutes Int                @default(5)
+  completed       Boolean            @default(false)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([checklistId])
+  @@map("goal_daily_tasks")
 }
 
 enum GoalStatus {
@@ -425,3 +484,74 @@ enum CheckinStatus {
   COMPLETED
   FROZEN
 }
+
+// ---------------------------------------------------------------------
+// Skills (Obsidian Skill Workspace)
+// ---------------------------------------------------------------------
+
+model SkillNote {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goalId      String?  @db.Uuid
+  goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  title       String
+  emoji       String   @default("🧠")
+  tags        String[]
+  level       String   @default("Intermediate")
+  description String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subSkills   SubSkill[]
+
+  @@index([userId])
+  @@index([goalId])
+  @@map("skill_notes")
+}
+
+model SubSkill {
+  id          String    @id @default(uuid()) @db.Uuid
+  skillNoteId String    @db.Uuid
+  skillNote   SkillNote @relation(fields: [skillNoteId], references: [id], onDelete: Cascade)
+  title       String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tasks       SkillTask[]
+
+  @@index([skillNoteId])
+  @@map("sub_skills")
+}
+
+model SkillTask {
+  id         String   @id @default(uuid()) @db.Uuid
+  subSkillId String   @db.Uuid
+  subSkill   SubSkill @relation(fields: [subSkillId], references: [id], onDelete: Cascade)
+  title      String
+  completed  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([subSkillId])
+  @@map("skill_tasks")
+}
+
+model GoogleConnection {
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @unique @db.Uuid
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email               String
+  accessTokenEnc      String    // AES-256-GCM encrypted
+  refreshTokenEnc     String?   // AES-256-GCM encrypted
+  expiresAt           DateTime
+  lastCheckedAt       DateTime?
+  enableNotifications Boolean   @default(true)
+  gmailSummaryTime    String?   @default("08:00") // "HH:mm" format, null = disabled
+  lastSummarySentAt   DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@map("google_connections")
+}
+

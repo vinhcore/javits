@@ -13,7 +13,18 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const { userId } = await authenticateUser(req);
-    const summary = await getMonthlyFinancialSummary(userId);
+    const url = new URL(req.url);
+    const yearStr = url.searchParams.get('year');
+    const monthStr = url.searchParams.get('month');
+    const year = yearStr ? parseInt(yearStr, 10) : undefined;
+    const month = monthStr ? parseInt(monthStr, 10) : undefined;
+
+    const summary = await getMonthlyFinancialSummary(
+      userId,
+      0,
+      year && !isNaN(year) ? year : undefined,
+      month && !isNaN(month) ? month : undefined
+    );
     return ok(summary);
   } catch (error) {
     return fail(error);

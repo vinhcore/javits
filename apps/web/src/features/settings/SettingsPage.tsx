@@ -49,6 +49,12 @@ const PROVIDER_KEY_LINKS: Record<Provider, { label: string; url: string }> = {
   },
 };
 
+interface GoogleConnectionView {
+  email: string;
+  enableNotifications: boolean;
+  gmailSummaryTime: string | null;
+}
+
 export function SettingsPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -58,6 +64,46 @@ export function SettingsPage() {
   });
 
   const existing = configQuery.data?.config ?? null;
+
+  const [googleConnectedNotice, setGoogleConnectedNotice] = useState(false);
+
+  useEffect(() => {
+    if (window.location.hash === '#google=connected') {
+      window.location.hash = ''; // Clear hash
+      setGoogleConnectedNotice(true);
+      qc.invalidateQueries({ queryKey: ['settings', 'google'] });
+      setTimeout(() => setGoogleConnectedNotice(false), 5000);
+    }
+  }, [qc]);
+
+  const googleQuery = useQuery({
+    queryKey: ['settings', 'google'],
+    queryFn: () => api.get<{ connection: GoogleConnectionView | null }>('/api/v1/settings/google'),
+  });
+
+  const googleConn = googleQuery.data?.connection ?? null;
+
+  const connectGoogle = useMutation({
+    mutationFn: () => api.get<{ authUrl: string }>('/api/v1/settings/google/auth-url'),
+    onSuccess: (data) => {
+      window.location.href = data.authUrl;
+    },
+  });
+
+  const updateGoogle = useMutation({
+    mutationFn: (input: { enableNotifications?: boolean; gmailSummaryTime?: string | null }) =>
+      api.put<{ connection: GoogleConnectionView }>('/api/v1/settings/google', input),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['settings', 'google'] });
+    },
+  });
+
+  const disconnectGoogle = useMutation({
+    mutationFn: () => api.delete('/api/v1/settings/google'),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['settings', 'google'] });
+    },
+  });
 
   const [provider, setProvider] = useState<Provider>('anthropic');
   const [apiKey, setApiKey] = useState('');
@@ -263,6 +309,109 @@ export function SettingsPage() {
             )}
           </div>
         </form>
+      </Card>
+
+      {/* === Google Connection Card === */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Tích hợp Google & Gmail</CardTitle>
+          <CardEyebrow>integrations</CardEyebrow>
+        </CardHeader>
+
+        <div className="grid grid-cols-12 gap-6">
+          {googleConnectedNotice && (
+            <div className="col-span-12 p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-[var(--radius-sm)] text-emerald-600 text-[0.95rem] font-serif italic">
+              ✓ Kết nối Google/Gmail thành công!
+            </div>
+          )}
+
+          {googleConn ? (
+            <div className="col-span-12 space-y-6">
+              <div className="flex items-center justify-between border-b border-ink/10 pb-4">
+                <div>
+                  <div className="font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-faint">
+                    Tài khoản đã kết nối
+                  </div>
+                  <div className="text-[1.1rem] font-display mt-1 flex items-center gap-2">
+                    <span className="text-emerald-500">●</span> {googleConn.email}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    if (confirm("Bạn có chắc chắn muốn hủy kết nối tài khoản Google?")) {
+                      disconnectGoogle.mutate();
+                    }
+                  }}
+                  disabled={disconnectGoogle.isPending}
+                >
+                  {disconnectGoogle.isPending ? 'Đang hủy…' : 'Hủy kết nối'}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-1 checkbox accent-vermilion"
+                      checked={googleConn.enableNotifications}
+                      onChange={(e) =>
+                        updateGoogle.mutate({ enableNotifications: e.target.checked })
+                      }
+                      disabled={updateGoogle.isPending}
+                    />
+                    <div>
+                      <span className="font-mono text-[0.68rem] uppercase tracking-[0.22em] text-ink-soft block">
+                        Nhận báo cáo Telegram
+                      </span>
+                      <span className="text-[0.9rem] text-ink-soft">
+                        Tự động gửi bản tóm tắt Gmail hàng ngày qua Telegram.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {googleConn.enableNotifications && (
+                  <div className="space-y-1.5">
+                    <label className="block font-mono text-[0.68rem] uppercase tracking-[0.22em] text-ink-soft">
+                      Giờ thông báo hàng ngày (GMT+7)
+                    </label>
+                    <div className="flex gap-2">
+                      <Input
+                        type="time"
+                        value={googleConn.gmailSummaryTime || '08:00'}
+                        onChange={(e) =>
+                          updateGoogle.mutate({ gmailSummaryTime: e.target.value })
+                        }
+                        disabled={updateGoogle.isPending}
+                        className="max-w-[150px]"
+                      />
+                    </div>
+                    <div className="text-[0.75rem] text-ink-faint font-mono">
+                      Mặc định là 08:00 sáng.
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="col-span-12 py-2 space-y-4">
+              <p className="text-[0.95rem] text-ink-soft max-w-[60ch]">
+                Kết nối tài khoản Google để trợ lý có thể đọc hòm thư Gmail của bạn, lọc ra các email quan trọng và tự động gửi bản tóm tắt qua Telegram hàng ngày.
+              </p>
+              <Button
+                type="button"
+                variant="seal"
+                onClick={() => connectGoogle.mutate()}
+                disabled={connectGoogle.isPending}
+              >
+                {connectGoogle.isPending ? 'Đang chuyển hướng…' : 'Kết nối Google / Gmail'}
+              </Button>
+            </div>
+          )}
+        </div>
       </Card>
 
       <Marginalia number="i">

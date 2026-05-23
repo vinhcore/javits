@@ -3,11 +3,22 @@ import { Marginalia } from '@/shared/ui/Marginalia';
 import { Button } from '@/shared/ui/Button';
 import { cn } from '@/shared/lib/cn';
 import { BackTrail, SectionTitle } from './ExpertChrome';
-import { DEFAULT_PROMPTS, EXPERTS, MOCK_LATEST_DIGEST, MOCK_PING_SCHEDULE } from './mock';
+import { EXPERTS, MOCK_LATEST_DIGEST, MOCK_PING_SCHEDULE } from './mock';
 import { useTranslation } from 'react-i18next';
+import { useState, useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/shared/lib/api';
+
+interface DbExpert {
+  id: string;
+  type: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE' | 'CUSTOM';
+  name: string;
+  prompt: string;
+  isEnabled: boolean;
+  isBuiltin: boolean;
+}
 
 const expert = EXPERTS.find((e) => e.type === 'concierge')!;
-const DEFAULT_PROMPT = DEFAULT_PROMPTS.concierge;
 
 const expertLabel: Record<string, string> = {
   money: 'money',
@@ -25,6 +36,42 @@ const expertDot: Record<string, string> = {
 
 export function ConciergeExpertPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+
+  const { data: expertsData, isLoading: expertsLoading } = useQuery({
+    queryKey: ['experts'],
+    queryFn: () => api.get<{ experts: DbExpert[] }>('/api/v1/experts'),
+  });
+
+  const conciergeExpert = expertsData?.experts.find(e => e.type === 'CONCIERGE');
+
+  const [promptText, setPromptText] = useState('');
+  const [isEnabled, setIsEnabled] = useState(true);
+
+  useEffect(() => {
+    if (conciergeExpert) {
+      setPromptText(conciergeExpert.prompt);
+      setIsEnabled(conciergeExpert.isEnabled);
+    }
+  }, [conciergeExpert]);
+
+  const updateExpertMutation = useMutation({
+    mutationFn: (vars: { prompt: string; isEnabled: boolean }) =>
+      api.patch(`/api/v1/experts/${conciergeExpert!.id}`, vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experts'] });
+    },
+  });
+
+  const isChanged = conciergeExpert && (promptText !== conciergeExpert.prompt || isEnabled !== conciergeExpert.isEnabled);
+
+  const handleDiscard = () => {
+    if (conciergeExpert) {
+      setPromptText(conciergeExpert.prompt);
+      setIsEnabled(conciergeExpert.isEnabled);
+    }
+  };
+
 
   return (
     <article className="space-y-16">
@@ -187,33 +234,61 @@ export function ConciergeExpertPage() {
           title={t('experts.train_title', 'Voice & instructions')}
         />
 
-        <Card>
-          <CardHeader>
-            <CardEyebrow>{t('experts.system_prompt', 'system prompt')}</CardEyebrow>
-            <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
-              {DEFAULT_PROMPT.length} {t('experts.chars', 'chars')}
-            </span>
-          </CardHeader>
-          <textarea
-            readOnly
-            defaultValue={DEFAULT_PROMPT}
-            rows={8}
-            className={cn(
-              'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
-              'bg-[oklch(1_0_0_/_0.02)] border border-[oklch(1_0_0_/_0.08)]',
-              'rounded-[var(--radius-sm)] p-4 resize-none',
-              'focus:outline-none focus:border-vermilion',
-            )}
-          />
-          <div className="mt-4 flex items-center justify-end gap-3">
-            <Button variant="ghost" size="sm" disabled>
-              {t('experts.discard', 'Discard')}
-            </Button>
-            <Button variant="seal" size="sm" disabled>
-              {t('experts.save_api_soon', 'Save (api soon)')}
-            </Button>
-          </div>
-        </Card>
+        {expertsLoading ? (
+          <div className="py-8 text-center text-ink-soft font-mono text-xs animate-pulse">Loading assistant settings...</div>
+        ) : !conciergeExpert ? (
+          <div className="py-8 text-center text-vermilion font-mono text-xs">Không tìm thấy cấu hình Trợ lý trong hệ thống.</div>
+        ) : (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between border-b border-[oklch(1_0_0_/_0.04)] pb-3 mb-3">
+              <div>
+                <CardEyebrow>{t('experts.system_prompt', 'system prompt')}</CardEyebrow>
+                <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
+                  {promptText.length} {t('experts.chars', 'chars')}
+                </span>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer font-mono text-[0.75rem] uppercase tracking-wider text-ink-soft select-none hover:text-ink transition-colors">
+                <input
+                  type="checkbox"
+                  checked={isEnabled}
+                  onChange={(e) => setIsEnabled(e.target.checked)}
+                  className="rounded border-ink/10 text-vermilion focus:ring-vermilion"
+                />
+                Hoạt động (Enabled)
+              </label>
+            </CardHeader>
+            <textarea
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              rows={8}
+              className={cn(
+                'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
+                'bg-[oklch(1_0_0_/_0.02)] border border-[oklch(1_0_0_/_0.08)]',
+                'rounded-[var(--radius-sm)] p-4 resize-none',
+                'focus:outline-none focus:border-vermilion',
+              )}
+            />
+            <div className="mt-4 flex items-center justify-end gap-3">
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                onClick={handleDiscard}
+                disabled={!isChanged || updateExpertMutation.isPending}
+              >
+                {t('experts.discard', 'Discard')}
+              </Button>
+              <Button 
+                variant="seal" 
+                size="sm" 
+                onClick={() => updateExpertMutation.mutate({ prompt: promptText, isEnabled })}
+                isLoading={updateExpertMutation.isPending}
+                disabled={!isChanged}
+              >
+                Lưu cấu hình
+              </Button>
+            </div>
+          </Card>
+        )}
       </section>
 
       <div className="rule font-mono text-[0.65rem] uppercase tracking-[0.2em]">

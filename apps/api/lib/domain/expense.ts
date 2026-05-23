@@ -54,7 +54,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
 export const listExpensesSchema = z.object({
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
+  limit: z.coerce.number().int().min(1).max(1000).default(50),
 });
 
 export type ListExpensesInput = z.infer<typeof listExpensesSchema>;
@@ -148,6 +148,9 @@ const CATEGORY_CODES = [
   'invest_stocks',
   'invest_crypto',
   'invest_gold',
+  'personal_care',
+  'shopping',
+  'travel',
 ] as const;
 export type ExpenseCategoryCode = (typeof CATEGORY_CODES)[number];
 
@@ -158,7 +161,7 @@ if (DEFAULT_CATEGORIES.some((c) => !(CATEGORY_CODES as readonly string[]).includ
 export const classifiedExpenseSchema = z.object({
   amount: z.number().positive(),
   currency: z.string().length(3).default('VND'),
-  category_code: z.enum(CATEGORY_CODES),
+  category_code: z.string(),
   note: z.string().max(500).nullable().optional(),
 });
 export type ClassifiedExpense = z.infer<typeof classifiedExpenseSchema>;
@@ -169,35 +172,58 @@ export const smartAddExpenseSchema = z.object({
 });
 export type SmartAddExpenseInput = z.infer<typeof smartAddExpenseSchema>;
 
-const SYSTEM_PROMPT = [
-  'Bạn là bộ phân loại chi tiêu cho người dùng Việt Nam.',
-  'Đầu vào: 1 tin nhắn ngắn mô tả 1 khoản chi.',
-  'Đầu ra: JSON đúng schema, KHÔNG kèm văn bản ngoài JSON.',
-  'Schema:',
-  '{ "amount": number (VND, > 0),',
-  '  "currency": "VND",',
-  '  "category_code": "savings"|"rent"|"daily_food"|"utilities"|"snacks"|"reserve"|"misc"|"invest_stocks"|"invest_crypto"|"invest_gold",',
-  '  "note": string | null }',
-  '',
-  'Hướng dẫn category_code:',
-  '- savings: tiết kiệm tích luỹ, gửi tiết kiệm ngân hàng, nạp heo đất.',
-  '- rent: tiền thuê nhà, phí chung cư, lãi vay nhà.',
-  '- daily_food: 3 bữa cơ bản — cơm, phở, bún, mì, cháo, đi chợ, lunch, dinner.',
-  '- utilities: điện, nước, internet, gas, xăng, grab, taxi, cước, netflix, spotify.',
-  '- snacks: trà sữa, cafe, bia, nhậu, karaoke, phim, game, bánh kẹo.',
-  '- reserve: đám cưới, mừng cưới, đi viện, thuốc, sửa xe, quà, du lịch, vé máy bay.',
-  '- invest_stocks: đầu tư chứng khoán, mua cổ phiếu, trading, chứng chỉ quỹ, etf, tài khoản VPS.',
-  '- invest_crypto: đầu tư crypto, mua bitcoin, btc, eth, usdt, tiền ảo, nạp binance.',
-  '- invest_gold: mua vàng, đầu tư vàng, vàng nhẫn, chỉ vàng SJC, tiệm vàng.',
-  '- misc: KHI VÀ CHỈ KHI không khớp nhóm nào ở trên.',
-  '',
-  'Quy tắc số tiền:',
-  '- "k" = nghìn: 50k = 50000.',
-  '- "tr" / "triệu" / "m" = triệu: 3tr = 3000000, 1.5m = 1500000.',
-  '- Không có đơn vị → giả định VND.',
-  '',
-  'Note: tóm tắt ngắn gọn nội dung user mô tả (vd "trà sữa với A"); null nếu không có gì đáng ghi.',
-].join('\n');
+export async function buildSystemPrompt(userId: string): Promise<string> {
+  const categories = await db.category.findMany({
+    where: { userId },
+  });
+
+  const categoryOptions = categories.map((c) => {
+    let guide = '';
+    if (c.code === 'savings') guide = 'tiết kiệm tích luỹ, gửi tiết kiệm ngân hàng, nạp heo đất';
+    else if (c.code === 'rent') guide = 'tiền thuê nhà, phí chung cư, lãi vay nhà';
+    else if (c.code === 'daily_food') guide = '3 bữa cơ bản — cơm, phở, bún, mì, cháo, đi chợ, lunch, dinner';
+    else if (c.code === 'utilities') guide = 'điện, nước, internet, gas, xăng, grab, taxi, cước, netflix, spotify';
+    else if (c.code === 'snacks') guide = 'trà sữa, cafe, bia, nhậu, karaoke, phim, game, bánh kẹo';
+    else if (c.code === 'reserve') guide = 'đám cưới, mừng cưới, đi viện, thuốc, sửa xe, quà, du lịch, vé máy bay';
+    else if (c.code === 'invest_stocks') guide = 'đầu tư chứng khoán, mua cổ phiếu, trading, chứng chỉ quỹ, etf, tài khoản VPS';
+    else if (c.code === 'invest_crypto') guide = 'đầu tư crypto, mua bitcoin, btc, eth, usdt, tiền ảo, nạp binance';
+    else if (c.code === 'invest_gold') guide = 'mua vàng, đầu tư vàng, vàng nhẫn, chỉ vàng SJC, tiệm vàng';
+
+    const key = c.code || c.name;
+    return `- ${key}: ${c.name} ${guide ? `(${guide})` : '(Hạng mục tùy chỉnh tự tạo của người dùng)'}`;
+  });
+
+  // Đảm bảo có 'misc' làm fallback
+  if (!categories.some((c) => c.code === 'misc')) {
+    categoryOptions.push(`- misc: Khác (KHI VÀ CHỈ KHI không khớp nhóm nào ở trên)`);
+  }
+
+  const categoryUnion = categories
+    .map((c) => `"${c.code || c.name}"`)
+    .concat(['"misc"'])
+    .join('|');
+
+  return [
+    'Bạn là bộ phân loại chi tiêu cho người dùng Việt Nam.',
+    'Đầu vào: 1 tin nhắn ngắn mô tả 1 khoản chi.',
+    'Đầu ra: JSON đúng schema, KHÔNG kèm văn bản ngoài JSON.',
+    'Schema:',
+    '{ "amount": number (VND, > 0),',
+    '  "currency": "VND",',
+    `  "category_code": ${categoryUnion},`,
+    '  "note": string | null }',
+    '',
+    'Hướng dẫn category_code:',
+    ...categoryOptions,
+    '',
+    'Quy tắc số tiền:',
+    '- "k" = nghìn: 50k = 50000.',
+    '- "tr" / "triệu" / "m" = triệu: 3tr = 3000000, 1.5m = 1500000.',
+    '- Không có đơn vị → giả định VND.',
+    '',
+    'Note: tóm tắt ngắn gọn nội dung user mô tả (vd "trà sữa với A"); null nếu không có gì đáng ghi.',
+  ].join('\n');
+}
 
 const FENCE_RE = /^```(?:json)?\s*|\s*```$/g;
 
@@ -212,9 +238,10 @@ function stripFence(s: string): string {
  */
 export async function classifyExpense(userId: string, text: string): Promise<ClassifiedExpense> {
   const llm = await getLLMForUser(userId);
+  const systemPrompt = await buildSystemPrompt(userId);
   const out = await llm.generate({
     messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
       { role: 'user', content: text },
     ],
     temperature: 0,
@@ -252,11 +279,23 @@ export async function smartAddExpense(userId: string, input: SmartAddExpenseInpu
   const classified = await classifyExpense(userId, input.text);
 
   let categoryId: string | null = null;
-  if (classified.category_code !== 'misc') {
-    const cat = await db.category.findUnique({
+  if (classified.category_code && classified.category_code !== 'misc') {
+    let cat = await db.category.findUnique({
       where: { userId_code: { userId, code: classified.category_code } },
       select: { id: true },
     });
+    if (!cat) {
+      cat = await db.category.findFirst({
+        where: {
+          userId,
+          name: {
+            equals: classified.category_code,
+            mode: 'insensitive',
+          },
+        },
+        select: { id: true },
+      });
+    }
     categoryId = cat?.id ?? null;
   }
 
@@ -289,6 +328,7 @@ export async function classifyExpenseFromImage(
   input: { image: string; mimeType: string; caption?: string }
 ): Promise<ClassifiedExpense> {
   const llm = await getLLMForUser(userId);
+  const systemPrompt = await buildSystemPrompt(userId);
   
   const userPrompt = input.caption 
     ? `Dưới đây là hình ảnh chi tiêu kèm theo ghi chú/giá tiền của người dùng: "${input.caption}". Hãy phân tích hình ảnh và ghi chú để trích xuất khoản chi tiêu.`
@@ -296,7 +336,7 @@ export async function classifyExpenseFromImage(
 
   const out = await llm.generate({
     messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
       { 
         role: 'user', 
         content: userPrompt,
@@ -333,11 +373,23 @@ export async function smartAddExpenseFromImage(userId: string, input: SmartAddIm
   });
 
   let categoryId: string | null = null;
-  if (classified.category_code !== 'misc') {
-    const cat = await db.category.findUnique({
+  if (classified.category_code && classified.category_code !== 'misc') {
+    let cat = await db.category.findUnique({
       where: { userId_code: { userId, code: classified.category_code } },
       select: { id: true },
     });
+    if (!cat) {
+      cat = await db.category.findFirst({
+        where: {
+          userId,
+          name: {
+            equals: classified.category_code,
+            mode: 'insensitive',
+          },
+        },
+        select: { id: true },
+      });
+    }
     categoryId = cat?.id ?? null;
   }
 

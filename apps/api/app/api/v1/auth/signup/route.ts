@@ -5,6 +5,7 @@ import { hashPassword } from '@/lib/auth/password';
 import { issueSession } from '@/lib/domain/auth';
 import { seedDefaultCategories } from '@/lib/domain/category';
 import { seedDefaultExperts } from '@/lib/domain/expert';
+import { seedDefaultSkills } from '@/lib/domain/skill';
 import { Errors } from '@/lib/http/error';
 import { fail, ok } from '@/lib/http/response';
 
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
 
     await seedDefaultCategories(user.id);
     await seedDefaultExperts(user.id);
+    await seedDefaultSkills(user.id);
 
     const session = await issueSession(user);
     return ok(session, { status: 201 });

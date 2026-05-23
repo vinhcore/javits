@@ -15,7 +15,7 @@ from telegram.ext import ContextTypes
 from javits_bot.auth.store import get_user_id
 from javits_bot.core.config import settings
 from javits_bot.core.logging import get_logger
-from javits_bot.intent import AddExpense, AddIncome, ListExpenses, Unknown, route
+from javits_bot.intent import AddExpense, AddIncome, ListExpenses, CreateReminder, OpenWeb, Unknown, route
 from javits_bot.mcp.client import McpError
 from javits_bot.mcp.tools import (
     ExpenseAddInput,
@@ -261,6 +261,16 @@ async def text_fallback(update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None
             logger.error("intent.income_add_failed", code=e.code, message=str(e))
             await msg.reply_text(f"Couldn't record income: {e.code} — {e}")
             return
+
+    if isinstance(intent, CreateReminder):
+        from javits_bot.handlers.reminder import reminder_cmd
+        await reminder_cmd(update, _ctx)
+        return
+
+    if isinstance(intent, OpenWeb):
+        from javits_bot.handlers.web import web_cmd
+        await web_cmd(update, _ctx)
+        return
 
     # Unknown — multi-agent route and chat.
     assert isinstance(intent, Unknown)

@@ -83,7 +83,7 @@
 - [ ] Web `apps/web/src/pages/experts/Money.tsx`:
   - [ ] Section "Báo cáo": tổng chi day/week/month + biểu đồ phân bổ category
   - [ ] Section "Ngân sách": list category + edit inline
-  - [ ] Section "Train": textarea chỉnh prompt expert
+  - [x] Section "Train": textarea chỉnh prompt expert
 - [ ] Bot reply template dùng Money voice — render từ expert.prompt + data
 - [ ] `./scripts/agent-validate.sh` pass
 - [ ] Register feature
@@ -107,7 +107,7 @@
 - [ ] Bot handler: nhận Concierge message + inline keyboard ("Hỏi thêm về tài chính" / "Về dự án" / "Để sau")
 - [ ] Web phòng ban Concierge:
   - [ ] Section "Lịch ping" (chỉnh giờ)
-  - [ ] Section "Train" (prompt + chọn data phòng ban nào được đọc)
+  - [x] Section "Train" (chỉnh prompt; chọn data phòng ban nào được đọc sẽ làm ở Phase 3)
 - [ ] `./scripts/agent-validate.sh` pass
 - [ ] Register feature
 
@@ -173,3 +173,5 @@
 
 - 2026-05-10 — Created ROADMAP.md, locked Phase 2/3, current focus = Phase 1 / Sprint 0.
 - 2026-05-10 — [P1/S0] Multi-agent foundation: Expert/ExpertDoc/Budget models, seedDefaultExperts (4 built-in voices từ VISION §6), router.classifyIntent (heuristic + LLM fallback → CONCIERGE), REST /api/v1/experts + PATCH train UI, MCP tool expert.route, bot wires expert_route trước khi reply. Tests: 23 router + 41 total vitest pass.
+- 2026-05-23 — [P1/S1, S2, P2/S3, S4] Kết nối Web UI (Lobby và các phòng ban Money, PM, Concierge, Goal/Habit) với database cấu hình thực tế, cho phép cập nhật prompt và trạng thái hoạt động (isEnabled).
+

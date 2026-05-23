@@ -2,11 +2,14 @@ import { ExpertType } from '@prisma/client';
 import { getLLMForUser } from '../llm';
 import { db } from '../db';
 import { Errors } from '../http/error';
-import { routeMessage } from './router';
+import { routeMessage, resolveExpertId } from './router';
 import { getMonthlyFinancialSummary, getBudgetWarning } from './money';
 import { createExpense } from './expense';
 import { seedDefaultCategories } from './category';
 import { getPmSummary } from './pm';
+import { startOfDay } from 'date-fns';
+import { getOrCreateTodayChecklist, toggleGoalDailyTask } from './goal-checklist';
+import { getGmailSummary } from './gmail';
 
 /**
  * Chat domain — handling multi-agent conversations.
@@ -26,7 +29,7 @@ export interface ChatResult {
 
 /**
  * Main entrypoint for the Bot to talk to an Expert.
- * 1. Routes the message to an expert.
+ * 1. Routes or resolves the message to an expert.
  * 2. Injects context based on the expert type.
  * 3. Generates response using the user's LLM.
  * 4. (Agentic) Parses and executes tool calls if present.
@@ -36,9 +39,21 @@ export async function chatWithExpert(
   message: string,
   source: 'WEB' | 'BOT' = 'BOT',
   history: ChatMessage[] = [],
+  forcedExpertType?: ExpertType,
 ): Promise<ChatResult> {
-  // 1. Route message
-  const { expertId, expertType } = await routeMessage(userId, message);
+  // 1. Route message or resolve forced expert
+  let expertId: string;
+  let expertType: ExpertType;
+
+  if (forcedExpertType) {
+    const resolved = await resolveExpertId(userId, forcedExpertType);
+    expertId = resolved.expertId;
+    expertType = resolved.expertType;
+  } else {
+    const routed = await routeMessage(userId, message);
+    expertId = routed.expertId;
+    expertType = routed.expertType;
+  }
 
   // 2. Get Expert details
   const expert = await db.expert.findUnique({
@@ -173,6 +188,136 @@ export async function chatWithExpert(
       '',
       'Định dạng gọi tool: <tool_call>name({...})</tool_call>',
     ].join('\n');
+  } else if (expertType === ExpertType.GOAL_HABIT) {
+    const goals = await db.goal.findMany({
+      where: { userId, status: 'ACTIVE' },
+      include: { habits: true },
+    });
+
+    const habits = await db.habit.findMany({
+      where: { userId },
+      include: {
+        checkins: {
+          where: { date: startOfDay(new Date()) },
+        },
+      },
+    });
+
+    const skills = await db.skillNote.findMany({
+      where: { userId },
+      include: {
+        subSkills: {
+          include: {
+            tasks: true,
+          },
+        },
+      },
+    });
+
+    // Fetch today's checklists for active goals (silently skip if LLM unavailable)
+    const todayChecklists: Array<{ goalTitle: string; goalId: string; checklistId: string; tasks: Array<{ id: string; title: string; completed: boolean }> }> = [];
+    for (const g of goals) {
+      try {
+        const cl = await getOrCreateTodayChecklist(g.id, userId);
+        if (cl) {
+          todayChecklists.push({
+            goalTitle: g.title,
+            goalId: g.id,
+            checklistId: cl.id,
+            tasks: (cl.tasks as any[]).map((t) => ({ id: t.id, title: t.title, completed: t.completed })),
+          });
+        }
+      } catch (_) {
+        // LLM might fail; skip silently
+      }
+    }
+
+    context = [
+      '### BÁO CÁO MỤC TIÊU, THÓI QUEN & KỸ NĂNG',
+      'Mục tiêu học tập hiện tại của bạn:',
+      ...goals.map(g => {
+        const habitsCount = g.habits.length;
+        const levelPart = g.currentLevel ? ` [Trình độ: ${g.currentLevel}]` : '';
+        const datePart = (g as any).endDate ? ` (Hạn: ${new Date((g as any).endDate).toLocaleDateString('vi-VN')})` : '';
+        return `- ${g.title}${levelPart}${datePart} (${habitsCount} thói quen đang chạy) [ID: ${g.id}]`;
+      }),
+      '',
+      'Checklist thực hành hôm nay:',
+      ...todayChecklists.flatMap(cl => [
+        `➤ ${cl.goalTitle}:`,
+        ...cl.tasks.map(t => `  ${t.completed ? '✓' : '□'} ${t.title} [ID: ${t.id}]`),
+      ]),
+      '',
+      'Thói quen hàng ngày & Streak hiện tại:',
+      ...habits.map(h => {
+        const todayDone = h.checkins.length > 0 ? '✓ Đã hoàn thành' : '⏳ Chưa check-in';
+        return `- ${h.title}: Streak ${h.streakDays} ngày (Kỷ lục: ${h.bestStreak} ngày) - Trạng thái hôm nay: ${todayDone} [ID: ${h.id}]`;
+      }),
+      '',
+      'Kỹ năng đang phát triển (Obsidian Vault):',
+      ...skills.map(s => {
+        const total = s.subSkills.reduce((sum, sub) => sum + sub.tasks.length, 0);
+        const completed = s.subSkills.reduce((sum, sub) => sum + sub.tasks.filter(t => t.completed).length, 0);
+        const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
+        return `- [${s.emoji}] ${s.title}.md (${rate}% hoàn thành, ${completed}/${total} tasks) [ID: ${s.id}]`;
+      }),
+      '',
+      'Chi tiết nhiệm vụ kỹ năng chưa hoàn thành:',
+      ...skills.flatMap(s =>
+        s.subSkills.flatMap(sub =>
+          sub.tasks
+            .filter(t => !t.completed)
+            .map(t => `- [${s.title} ➔ ${sub.title}] ${t.title} [ID: ${t.id}]`)
+        )
+      ).slice(0, 15)
+    ].join('\n');
+
+    extraInstructions = [
+      '',
+      '### HƯỚNG DẪN TRẢ LỜI (GOAL & HABIT COACH)',
+      '1. Bạn là Coach truyền cảm hứng, ấm áp. Hãy chúc mừng và khuyến khích mọi nỗ lực nhỏ của user.',
+      '2. Khi user thông báo đã hoàn thành thói quen: dùng habit_checkin, khi hoàn thành task checklist: dùng goal_daily_task_toggle.',
+      '3. Khi user nói muốn học một kỹ năng mới: Tạo roadmap bằng skill_add với ≥5 tasks thực hành, mỗi task ~5 phút.',
+      '4. Mọi task AI tạo ra phải mang tính thực hành (viết code, build, debug, deploy...) và ghi rõ "(~5 phút)" vào cuối.',
+      '',
+      '### TOOL CALLING (AGENTIC)',
+      '1. Ghi nhận thói quen (check-in): habit_checkin({"habit_id": string})',
+      '2. Cập nhật task checklist hôm nay: goal_daily_task_toggle({"task_id": string, "completed": boolean})',
+      '3. Cập nhật trạng thái task kỹ năng: skill_task_update({"task_id": string, "completed": boolean})',
+      '4. Thêm task học tập mới vào sub-skill: skill_task_add({"sub_skill_id": string, "title": string})',
+      '5. Tạo mới note kỹ năng kèm lộ trình học: skill_add({"title": string, "description": string, "emoji": string?, "level": "Beginner"|"Intermediate"|"Advanced"?, "tags": string[]?, "sub_skills": [{"title": string, "tasks": [string]}]})',
+      '',
+      'Định dạng gọi tool: <tool_call>name({...})</tool_call>',
+    ].join('\n');
+  } else if (expertType === ExpertType.CONCIERGE) {
+    const conn = await db.googleConnection.findUnique({ where: { userId } });
+    const isGmailConnected = !!conn;
+
+    context = [
+      '### TRẠNG THÁI TÍCH HỢP',
+      `- Gmail: ${isGmailConnected ? 'Đã kết nối (Email: ' + conn.email + ')' : 'Chưa kết nối. Nhắc nhở user kết nối trong phần Cài đặt.'}`,
+    ].join('\n');
+
+    if (isGmailConnected) {
+      extraInstructions = [
+        '',
+        '### HƯỚNG DẪN GMAIL (CONCIERGE EXPERT)',
+        '1. Bạn có thể gọi tool `gmail_get_summary` để tóm tắt các email chưa đọc gần đây của user.',
+        '2. Khi user yêu cầu kiểm tra email, xem email mới, tóm tắt Gmail, hoặc báo cáo email quan trọng, hãy gọi ngay tool `gmail_get_summary`.',
+        '',
+        '### TOOL CALLING (AGENTIC)',
+        '1. Xem email mới & tóm tắt Gmail: gmail_get_summary({"limit": number?})',
+        '',
+        'Định dạng gọi tool: <tool_call>gmail_get_summary({"limit": 10})</tool_call>',
+      ].join('\n');
+    } else {
+      extraInstructions = [
+        '',
+        '### HƯỚNG DẪN GMAIL (CONCIERGE EXPERT)',
+        '1. Nếu user hỏi về email hoặc tích hợp Gmail, hãy lịch sự thông báo rằng họ chưa kết nối tài khoản Google.',
+        '2. Hướng dẫn họ truy cập trang Cài đặt (Settings) trên Dashboard web để nhấn nút "Kết nối Gmail".',
+      ].join('\n');
+    }
   }
 
   // 4. Generate Response
@@ -249,10 +394,22 @@ export async function chatWithExpert(
       if (toolName === 'expense_add') {
         const { amount, category_code, note } = args;
 
-        const cat = await db.category.findUnique({
+        let cat = await db.category.findUnique({
           where: { userId_code: { userId, code: category_code } },
           select: { id: true, name: true },
         });
+        if (!cat) {
+          cat = await db.category.findFirst({
+            where: {
+              userId,
+              name: {
+                equals: category_code,
+                mode: 'insensitive',
+              },
+            },
+            select: { id: true, name: true },
+          });
+        }
 
         await db.expense.create({
           data: {
@@ -274,9 +431,20 @@ export async function chatWithExpert(
       } else if (toolName === 'money_set_budget') {
         const { amount, category_code } = args;
 
-        const category = await db.category.findUnique({
+        let category = await db.category.findUnique({
           where: { userId_code: { userId, code: category_code } },
         });
+        if (!category) {
+          category = await db.category.findFirst({
+            where: {
+              userId,
+              name: {
+                equals: category_code,
+                mode: 'insensitive',
+              },
+            },
+          });
+        }
 
         if (category) {
           await db.budget.upsert({
@@ -336,6 +504,148 @@ export async function chatWithExpert(
         } else {
           toolResults.push('💡 Không tìm thấy task phụ nào có thể cắt giảm.');
         }
+      } else if (toolName === 'goal_daily_task_toggle') {
+        const { task_id, completed } = args;
+        try {
+          const task = await toggleGoalDailyTask(task_id, userId, !!completed);
+          const statusStr = completed ? 'hoàn thành ✓' : 'chưa hoàn thành';
+          toolResults.push(`✓ Đã cập nhật task checklist "${task.title}" sang: ${statusStr}`);
+        } catch (error: any) {
+          toolResults.push(`⚠️ Không thể cập nhật task checklist: ${error.message}`);
+        }
+      } else if (toolName === 'habit_checkin') {
+        const { habit_id } = args;
+        const habit = await db.habit.findFirst({
+          where: { id: habit_id, userId },
+        });
+        if (habit) {
+          const today = startOfDay(new Date());
+          const existing = await db.habitCheckin.findUnique({
+            where: {
+              habitId_date: {
+                habitId: habit_id,
+                date: today,
+              },
+            },
+          });
+          if (!existing) {
+            await db.habitCheckin.create({
+              data: {
+                habitId: habit_id,
+                date: today,
+                status: 'COMPLETED',
+              },
+            });
+            const updatedStreak = habit.streakDays + 1;
+            const bestStreak = Math.max(habit.bestStreak, updatedStreak);
+            await db.habit.update({
+              where: { id: habit_id },
+              data: {
+                streakDays: updatedStreak,
+                bestStreak,
+              },
+            });
+            toolResults.push(`✓ Đã ghi nhận thói quen: "${habit.title}" hôm nay! Streak: ${updatedStreak} ngày.`);
+          } else {
+            toolResults.push(`✓ Thói quen: "${habit.title}" đã được check-in trước đó.`);
+          }
+        } else {
+          toolResults.push(`⚠️ Không tìm thấy thói quen với ID: ${habit_id}`);
+        }
+      } else if (toolName === 'skill_task_update') {
+        const { task_id, completed } = args;
+        const task = await db.skillTask.findFirst({
+          where: {
+            id: task_id,
+            subSkill: {
+              skillNote: {
+                userId,
+              },
+            },
+          },
+          include: {
+            subSkill: {
+              include: {
+                skillNote: true,
+              },
+            },
+          },
+        });
+        if (task) {
+          await db.skillTask.update({
+            where: { id: task_id },
+            data: { completed: !!completed },
+          });
+          const statusStr = completed ? 'hoàn thành' : 'chưa hoàn thành';
+          toolResults.push(`⚙️ Đã cập nhật task "${task.title}" (thuộc kỹ năng ${task.subSkill.skillNote.title}) sang trạng thái: ${statusStr}.`);
+        } else {
+          toolResults.push(`⚠️ Không tìm thấy task học tập với ID: ${task_id}`);
+        }
+      } else if (toolName === 'skill_task_add') {
+        const { sub_skill_id, title } = args;
+        const subSkill = await db.subSkill.findFirst({
+          where: {
+            id: sub_skill_id,
+            skillNote: {
+              userId,
+            },
+          },
+          include: {
+            skillNote: true,
+          },
+        });
+        if (subSkill) {
+          await db.skillTask.create({
+            data: {
+              subSkillId: sub_skill_id,
+              title,
+              completed: false,
+            },
+          });
+          toolResults.push(`⚙️ Đã thêm nhiệm vụ học tập "${title}" vào mục "${subSkill.title}" của kỹ năng "${subSkill.skillNote.title}".`);
+        } else {
+          toolResults.push(`⚠️ Không tìm thấy mục học tập với ID: ${sub_skill_id}`);
+        }
+      } else if (toolName === 'skill_add') {
+        const { title, description, emoji, level, tags, sub_skills } = args;
+        await db.$transaction(async (tx) => {
+          const note = await tx.skillNote.create({
+            data: {
+              userId,
+              title,
+              description: description || '',
+              emoji: emoji || '🧠',
+              level: level || 'Intermediate',
+              tags: tags || [],
+            },
+          });
+
+          if (sub_skills && sub_skills.length > 0) {
+            for (const sub of sub_skills) {
+              const createdSub = await tx.subSkill.create({
+                data: {
+                  skillNoteId: note.id,
+                  title: sub.title,
+                },
+              });
+
+              if (sub.tasks && sub.tasks.length > 0) {
+                await tx.skillTask.createMany({
+                  data: sub.tasks.map((t: string) => ({
+                    subSkillId: createdSub.id,
+                    title: t,
+                    completed: false,
+                  })),
+                });
+              }
+            }
+          }
+        });
+        toolResults.push(`⚙️ Đã thiết lập lộ trình và tạo mới note kỹ năng: [${emoji || '🧠'}] ${title}.md`);
+      } else if (toolName === 'gmail_get_summary') {
+        const { limit } = args;
+        const summary = await getGmailSummary(userId, limit ?? 10);
+        toolResults.push(`📧 Bản tổng hợp Gmail của bạn:\n${summary}`);
       }
     } catch (e) {
       console.error('Failed to execute tool call:', e, { toolName, argsRaw });

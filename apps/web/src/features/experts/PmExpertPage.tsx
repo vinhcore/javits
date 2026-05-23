@@ -3,15 +3,12 @@ import { Marginalia } from '@/shared/ui/Marginalia';
 import { Button } from '@/shared/ui/Button';
 import { cn } from '@/shared/lib/cn';
 import { BackTrail, SectionTitle } from './ExpertChrome';
-import {
-  DEFAULT_PROMPTS,
-  EXPERTS,
-} from './mock';
+import { EXPERTS } from './mock';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/shared/lib/api';
 import { ChatBox } from '@/shared/ui/ChatBox';
 import { Input } from '@/shared/ui/Input';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { ProjectHealthStat, AiInsightBox, TimelineBar } from './components/PmExpertComponents';
 
 interface TaskRow {
@@ -33,8 +30,16 @@ interface ProjectRow {
   tasks: TaskRow[];
 }
 
+interface DbExpert {
+  id: string;
+  type: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE' | 'CUSTOM';
+  name: string;
+  prompt: string;
+  isEnabled: boolean;
+  isBuiltin: boolean;
+}
+
 const expert = EXPERTS.find((e) => e.type === 'pm')!;
-const DEFAULT_PROMPT = DEFAULT_PROMPTS.pm;
 
 const statusColor: Record<ProjectRow['status'], string> = {
   'OPEN': 'text-moss',
@@ -47,6 +52,40 @@ export function PmExpertPage() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>();
+
+  const { data: expertsData, isLoading: expertsLoading } = useQuery({
+    queryKey: ['experts'],
+    queryFn: () => api.get<{ experts: DbExpert[] }>('/api/v1/experts'),
+  });
+
+  const pmExpert = expertsData?.experts.find(e => e.type === 'PM');
+
+  const [promptText, setPromptText] = useState('');
+  const [isEnabled, setIsEnabled] = useState(true);
+
+  useEffect(() => {
+    if (pmExpert) {
+      setPromptText(pmExpert.prompt);
+      setIsEnabled(pmExpert.isEnabled);
+    }
+  }, [pmExpert]);
+
+  const updateExpertMutation = useMutation({
+    mutationFn: (vars: { prompt: string; isEnabled: boolean }) =>
+      api.patch(`/api/v1/experts/${pmExpert!.id}`, vars),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experts'] });
+    },
+  });
+
+  const isChanged = pmExpert && (promptText !== pmExpert.prompt || isEnabled !== pmExpert.isEnabled);
+
+  const handleDiscard = () => {
+    if (pmExpert) {
+      setPromptText(pmExpert.prompt);
+      setIsEnabled(pmExpert.isEnabled);
+    }
+  };
 
   const { data: projects, isLoading: projectsLoading } = useQuery({
     queryKey: ['projects'],
@@ -749,33 +788,61 @@ export function PmExpertPage() {
       <section className="space-y-6">
         <SectionTitle eyebrow="iii · train" title="Voice & instructions" />
 
-        <Card className="glass border-gradient">
-          <CardHeader>
-            <CardEyebrow>system prompt</CardEyebrow>
-            <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
-              {DEFAULT_PROMPT.length} chars
-            </span>
-          </CardHeader>
-          <textarea
-            readOnly
-            defaultValue={DEFAULT_PROMPT}
-            rows={6}
-            className={cn(
-              'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
-              'bg-paper-2/30 border border-ink-faint/10',
-              'rounded-[var(--radius-sm)] p-4 resize-none',
-              'focus:outline-none focus:border-vermilion transition-colors',
-            )}
-          />
-          <div className="mt-4 flex items-center justify-end gap-3">
-            <Button variant="ghost" size="sm" disabled>
-              Discard
-            </Button>
-            <Button variant="seal" size="sm" disabled>
-              Save (api soon)
-            </Button>
-          </div>
-        </Card>
+        {expertsLoading ? (
+          <div className="py-8 text-center text-ink-soft font-mono text-xs animate-pulse">Loading assistant settings...</div>
+        ) : !pmExpert ? (
+          <div className="py-8 text-center text-vermilion font-mono text-xs">Không tìm thấy cấu hình Trợ lý trong hệ thống.</div>
+        ) : (
+          <Card className="glass border-gradient">
+            <CardHeader className="flex flex-row items-center justify-between border-b border-ink-faint/10 pb-3 mb-3">
+              <div>
+                <CardEyebrow>system prompt</CardEyebrow>
+                <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft">
+                  {promptText.length} chars
+                </span>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer font-mono text-[0.75rem] uppercase tracking-wider text-ink-soft select-none hover:text-ink transition-colors">
+                <input
+                  type="checkbox"
+                  checked={isEnabled}
+                  onChange={(e) => setIsEnabled(e.target.checked)}
+                  className="rounded border-ink-faint text-ochre focus:ring-ochre"
+                />
+                Hoạt động (Enabled)
+              </label>
+            </CardHeader>
+            <textarea
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              rows={6}
+              className={cn(
+                'block w-full font-mono text-[0.86rem] leading-[1.55] text-ink',
+                'bg-paper-2/30 border border-ink-faint/10',
+                'rounded-[var(--radius-sm)] p-4 resize-none',
+                'focus:outline-none focus:border-ochre transition-colors',
+              )}
+            />
+            <div className="mt-4 flex items-center justify-end gap-3">
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                onClick={handleDiscard}
+                disabled={!isChanged || updateExpertMutation.isPending}
+              >
+                Hủy thay đổi
+              </Button>
+              <Button 
+                variant="seal" 
+                size="sm" 
+                onClick={() => updateExpertMutation.mutate({ prompt: promptText, isEnabled })}
+                isLoading={updateExpertMutation.isPending}
+                disabled={!isChanged}
+              >
+                Lưu cấu hình
+              </Button>
+            </div>
+          </Card>
+        )}
       </section>
 
       <div className="rule font-mono text-[0.65rem] uppercase tracking-[0.2em]">
@@ -798,6 +865,7 @@ export function PmExpertPage() {
             title="PM Expert"
             placeholder="Ví dụ: Phân tích giúp tôi scope của dự án Javits..."
             className="glass border-gradient"
+            expertType="PM"
           />
         </div>
         <Marginalia number="07" className="col-span-12 md:col-span-4">

@@ -1,6 +1,7 @@
 import { startOfMonth, endOfMonth } from 'date-fns';
 import { BudgetPeriod } from '@prisma/client';
 import { db } from '../db';
+import { seedDefaultCategories } from './category';
 
 /**
  * Money domain — budget tracking and financial reporting.
@@ -15,6 +16,7 @@ export interface BudgetStatus {
   percentUsed: number | null;
   isOverBudget: boolean;
   targetPercent: number | null;
+  categoryIcon: string | null;
 }
 
 export interface MonthlyFinancialSummary {
@@ -37,9 +39,19 @@ export interface MonthlyFinancialSummary {
 export async function getMonthlyFinancialSummary(
   userId: string,
   monthOffset: number = 0, // 0 = current month, -1 = last month
+  year?: number,
+  month?: number,
 ): Promise<MonthlyFinancialSummary> {
+  // Automatically migrate/align default categories for the user
+  await seedDefaultCategories(userId);
+
   const now = new Date();
-  const targetDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  let targetDate: Date;
+  if (year !== undefined && month !== undefined) {
+    targetDate = new Date(year, month - 1, 1);
+  } else {
+    targetDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  }
   const start = startOfMonth(targetDate);
   const end = endOfMonth(targetDate);
   const periodStr = `${targetDate.getFullYear()}-${(targetDate.getMonth() + 1)
@@ -109,6 +121,7 @@ export async function getMonthlyFinancialSummary(
       percentUsed,
       isOverBudget: budgetCap ? spent > budgetCap : false,
       targetPercent: cat.targetPercent,
+      categoryIcon: cat.icon,
     };
   });
 
@@ -127,6 +140,7 @@ export async function getMonthlyFinancialSummary(
       percentUsed: null,
       isOverBudget: false,
       targetPercent: null,
+      categoryIcon: '❓',
     });
   }
 

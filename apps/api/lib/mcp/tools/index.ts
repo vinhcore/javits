@@ -16,6 +16,7 @@ import { moneySetBudget } from './money.set_budget';
 
 import { incomeAdd } from './income.add';
 import { incomeList } from './income.list';
+import { gmailGetSummary } from './gmail.get_summary';
 
 export const tools: ReadonlyArray<ToolDef> = [
   expenseAdd,
@@ -29,5 +30,6 @@ export const tools: ReadonlyArray<ToolDef> = [
   moneySetBudget,
   incomeAdd,
   incomeList,
+  gmailGetSummary,
 ];
 

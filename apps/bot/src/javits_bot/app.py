@@ -6,7 +6,8 @@ import asyncio
 import signal
 from contextlib import suppress
 
-from telegram.ext import Application, CommandHandler, MessageHandler, filters
+from telegram import InlineKeyboardMarkup, LinkPreviewOptions
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 from javits_bot.core.config import settings
 from javits_bot.core.health import start_health_server
@@ -18,13 +19,79 @@ from javits_bot.handlers import pair as h_pair
 from javits_bot.handlers import habit as h_habit
 from javits_bot.handlers import start as h_start
 from javits_bot.handlers import income as h_income
-from javits_bot.mcp.client import close_mcp
+from javits_bot.handlers import reminder as h_reminder
+from javits_bot.handlers import web as h_web
+from javits_bot.mcp.client import close_mcp, get_mcp, McpError
 
 from typing import Any
 
 configure_logging()
 logger = get_logger("javits_bot")
 
+async def poll_reminders_task(context: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        mcp = get_mcp()
+        data = await mcp.poll_reminders()
+        messages = data.get("messages", [])
+        for msg in messages:
+            chat_id = msg.get("chatId")
+            text = msg.get("text")
+            reply_markup_raw = msg.get("replyMarkup")
+            reply_markup = None
+            if reply_markup_raw:
+                try:
+                    reply_markup = InlineKeyboardMarkup.de_json(reply_markup_raw, context.bot)
+                except Exception as ex:
+                    logger.error("bot.poll_reminders.parse_markup_error", error=str(ex))
+
+            if chat_id and text:
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat_id,
+                        text=text,
+                        parse_mode="Markdown",
+                        reply_markup=reply_markup,
+                        link_preview_options=LinkPreviewOptions(is_disabled=True),
+                    )
+                except Exception as e:
+                    logger.error("bot.poll_reminders.send_error", chat_id=chat_id, error=str(e))
+    except McpError as e:
+        logger.error("bot.poll_reminders.mcp_error", error=str(e))
+    except Exception as e:
+        logger.error("bot.poll_reminders.unknown_error", error=str(e))
+
+
+async def poll_gmail_task(context: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        mcp = get_mcp()
+        data = await mcp.poll_gmail()
+        messages = data.get("messages", [])
+        for msg in messages:
+            chat_id = msg.get("chatId")
+            text = msg.get("text")
+            reply_markup_raw = msg.get("replyMarkup")
+            reply_markup = None
+            if reply_markup_raw:
+                try:
+                    reply_markup = InlineKeyboardMarkup.de_json(reply_markup_raw, context.bot)
+                except Exception as ex:
+                    logger.error("bot.poll_gmail.parse_markup_error", error=str(ex))
+
+            if chat_id and text:
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat_id,
+                        text=text,
+                        parse_mode="Markdown",
+                        reply_markup=reply_markup,
+                        link_preview_options=LinkPreviewOptions(is_disabled=True),
+                    )
+                except Exception as e:
+                    logger.error("bot.poll_gmail.send_error", chat_id=chat_id, error=str(e))
+    except McpError as e:
+        logger.error("bot.poll_gmail.mcp_error", error=str(e))
+    except Exception as e:
+        logger.error("bot.poll_gmail.unknown_error", error=str(e))
 
 def build_app() -> Application[Any, Any, Any, Any, Any, Any]:
     app = Application.builder().token(settings.telegram_bot_token).build()
@@ -45,8 +112,14 @@ def build_app() -> Application[Any, Any, Any, Any, Any, Any]:
     app.add_handler(CommandHandler("income", h_income.income))
     app.add_handler(CommandHandler("thu", h_income.income))
 
-    # Goal & Habit
+    # Goal & Habit & Concierge
     app.add_handler(CommandHandler("checklist", h_habit.checklist))
+    app.add_handler(CommandHandler("nhacnho", h_reminder.reminder_cmd))
+    app.add_handler(CommandHandler("remind", h_reminder.reminder_cmd))
+
+    # Web Dashboard
+    app.add_handler(CommandHandler("web", h_web.web_cmd))
+    app.add_handler(CommandHandler("dashboard", h_web.web_cmd))
 
     # Fallbacks (LAST — order matters in PTB)
     app.add_handler(MessageHandler(filters.PHOTO, h_fallback.photo_fallback))
@@ -56,7 +129,6 @@ def build_app() -> Application[Any, Any, Any, Any, Any, Any]:
     )
 
     return app
-
 
 async def main() -> None:
     use_webhook = bool(settings.bot_webhook_url)
@@ -70,6 +142,12 @@ async def main() -> None:
 
     health_runner = await start_health_server(settings.bot_health_port)
     app = build_app()
+
+    if app.job_queue:
+        # Check every 60 seconds (1 minute) for due reminders
+        app.job_queue.run_repeating(poll_reminders_task, interval=60, first=10)
+        # Check every 5 minutes (300 seconds) for daily Gmail summaries
+        app.job_queue.run_repeating(poll_gmail_task, interval=300, first=20)
 
     await app.initialize()
     await app.start()

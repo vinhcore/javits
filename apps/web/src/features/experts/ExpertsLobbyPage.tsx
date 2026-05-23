@@ -5,6 +5,25 @@ import { WaxSeal } from '@/shared/ui/WaxSeal';
 import { cn } from '@/shared/lib/cn';
 import { EXPERTS, type ExpertProfile } from './mock';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/shared/lib/api';
+
+interface DbExpert {
+  id: string;
+  type: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE' | 'CUSTOM';
+  name: string;
+  prompt: string;
+  isEnabled: boolean;
+  isBuiltin: boolean;
+}
+
+const dbTypeToKey: Record<DbExpert['type'], string> = {
+  MONEY: 'money',
+  GOAL_HABIT: 'goal-habit',
+  PM: 'pm',
+  CONCIERGE: 'concierge',
+  CUSTOM: 'custom',
+};
 
 const accentDot: Record<ExpertProfile['accent'], string> = {
   vermilion: 'bg-vermilion',
@@ -22,6 +41,13 @@ const accentText: Record<ExpertProfile['accent'], string> = {
 
 export function ExpertsLobbyPage() {
   const { t } = useTranslation();
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['experts'],
+    queryFn: () => api.get<{ experts: DbExpert[] }>('/api/v1/experts'),
+  });
+
+  const dbExperts = data?.experts || [];
 
   return (
     <article className="space-y-16">
@@ -48,62 +74,87 @@ export function ExpertsLobbyPage() {
         </div>
       </header>
 
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {EXPERTS.map((exp) => (
-          <Link
-            key={exp.type}
-            to={`/experts/${exp.type}`}
-            className="group block focus:outline-none"
-          >
-            <Card className="h-full transition-transform duration-200 group-hover:-translate-y-0.5">
-              <CardHeader>
-                <CardEyebrow>
-                  <span className="font-mono text-[0.6rem] tracking-[0.22em] text-ink-faint mr-1">
-                    {exp.routeSection}
-                  </span>
-                  <span>
-                    {t('experts.department', 'department')} ·{' '}
-                    {t(`experts.${exp.type}_name`, exp.name).toLowerCase()}
-                  </span>
-                </CardEyebrow>
-                <span
-                  className={cn(
-                    'font-mono text-[0.62rem] uppercase tracking-[0.22em]',
-                    accentText[exp.accent],
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center py-16 gap-3">
+          <div className="w-8 h-8 rounded-full border-2 border-vermilion border-t-transparent animate-spin" />
+          <span className="font-mono text-[0.7rem] uppercase tracking-widest text-ink-soft">Syncing departments...</span>
+        </div>
+      ) : (
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {EXPERTS.map((exp) => {
+            const dbExp = dbExperts.find((e) => dbTypeToKey[e.type] === exp.type);
+            const isEnabled = dbExp ? dbExp.isEnabled : true;
+
+            return (
+              <Link
+                key={exp.type}
+                to={`/experts/${exp.type}`}
+                className={cn("group block focus:outline-none transition-opacity", !isEnabled && "opacity-65")}
+              >
+                <Card className="h-full transition-transform duration-200 group-hover:-translate-y-0.5 relative overflow-hidden">
+                  {!isEnabled && (
+                    <div className="absolute top-0 right-0 w-24 h-24 bg-vermilion/5 blur-xl rounded-full" />
                   )}
-                >
-                  {exp.monogram}
-                </span>
-              </CardHeader>
+                  <CardHeader>
+                    <CardEyebrow>
+                      <span className="font-mono text-[0.6rem] tracking-[0.22em] text-ink-faint mr-1">
+                        {exp.routeSection}
+                      </span>
+                      <span>
+                        {t('experts.department', 'department')} ·{' '}
+                        {t(`experts.${exp.type}_name`, exp.name).toLowerCase()}
+                      </span>
+                    </CardEyebrow>
+                    <div className="flex items-center gap-2">
+                      {!isEnabled && (
+                        <span className="font-mono text-[0.55rem] uppercase tracking-wider bg-vermilion/10 text-vermilion px-1.5 py-0.5 rounded font-bold">
+                          Vô hiệu
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          'font-mono text-[0.62rem] uppercase tracking-[0.22em]',
+                          accentText[exp.accent],
+                        )}
+                      >
+                        {exp.monogram}
+                      </span>
+                    </div>
+                  </CardHeader>
 
-              <CardTitle className="!text-[1.65rem] flex items-center gap-3">
-                <span
-                  className={cn('inline-block h-2 w-2 rounded-full', accentDot[exp.accent])}
-                  aria-hidden
-                />
-                {t(`experts.${exp.type}_name`, exp.name)}
-              </CardTitle>
+                  <CardTitle className="!text-[1.65rem] flex items-center gap-3">
+                    <span
+                      className={cn(
+                        'inline-block h-2 w-2 rounded-full',
+                        isEnabled ? accentDot[exp.accent] : 'bg-ink-faint'
+                      )}
+                      aria-hidden
+                    />
+                    {t(`experts.${exp.type}_name`, exp.name)}
+                  </CardTitle>
 
-              <p className="mt-2 text-[0.84rem] text-ink-soft font-mono uppercase tracking-[0.14em]">
-                {t(`experts.${exp.type}_domain`, exp.domain)}
-              </p>
+                  <p className="mt-2 text-[0.84rem] text-ink-soft font-mono uppercase tracking-[0.14em]">
+                    {t(`experts.${exp.type}_domain`, exp.domain)}
+                  </p>
 
-              <blockquote className="mt-5 font-serif italic text-[1.02rem] leading-[1.6] text-ink-2 border-l-2 border-[oklch(1_0_0_/_0.12)] pl-4">
-                {t(`experts.${exp.type}_quote`, exp.sampleQuote)}
-              </blockquote>
+                  <blockquote className="mt-5 font-serif italic text-[1.02rem] leading-[1.6] text-ink-2 border-l-2 border-[oklch(1_0_0_/_0.12)] pl-4">
+                    {t(`experts.${exp.type}_quote`, exp.sampleQuote)}
+                  </blockquote>
 
-              <div className="mt-6 flex items-center justify-between">
-                <span className="text-[0.84rem] text-ink-soft">
-                  {t(`experts.${exp.type}_tagline`, exp.voiceTagline)}
-                </span>
-                <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft group-hover:text-vermilion transition-colors">
-                  {t('experts.enter', 'enter →')}
-                </span>
-              </div>
-            </Card>
-          </Link>
-        ))}
-      </section>
+                  <div className="mt-6 flex items-center justify-between">
+                    <span className="text-[0.84rem] text-ink-soft">
+                      {t(`experts.${exp.type}_tagline`, exp.voiceTagline)}
+                    </span>
+                    <span className="font-mono text-[0.7rem] tracking-[0.2em] text-ink-soft group-hover:text-vermilion transition-colors">
+                      {t('experts.enter', 'enter →')}
+                    </span>
+                  </div>
+                </Card>
+              </Link>
+            );
+          })}
+        </section>
+      )}
 
       <div className="rule font-mono text-[0.65rem] uppercase tracking-[0.2em]">
         <span>{t('experts.trainable', 'each one trainable')}</span>

@@ -38,12 +38,15 @@ interface MonthlySummary {
 }
 
 const DEFAULT_CATEGORIES = [
-  { name: 'Ăn uống', code: 'daily_food', icon: '🍚' },
-  { name: 'Ăn vặt', code: 'snacks', icon: '🍡' },
+  { name: 'Ăn uống hàng ngày', code: 'daily_food', icon: '🍚' },
   { name: 'Tiền nhà', code: 'rent', icon: '🏠' },
-  { name: 'Phí sinh hoạt', code: 'utilities', icon: '💡' },
-  { name: 'Tiết kiệm', code: 'savings', icon: '🐖' },
-  { name: 'Dự phòng', code: 'reserve', icon: '🚑' },
+  { name: 'Phí sinh hoạt & Di chuyển', code: 'utilities', icon: '💡' },
+  { name: 'Y tế & Dự phòng', code: 'reserve', icon: '🚑' },
+  { name: 'Ăn vặt & Gặp gỡ', code: 'snacks', icon: '🍡' },
+  { name: 'Chăm sóc cá nhân & Làm đẹp', code: 'personal_care', icon: '💅' },
+  { name: 'Mua sắm & Quần áo', code: 'shopping', icon: '🛍️' },
+  { name: 'Giải trí & Du lịch', code: 'travel', icon: '✈️' },
+  { name: 'Tiết kiệm & Tích lũy', code: 'savings', icon: '🐖' },
   { name: 'Khác', code: 'misc', icon: '📦' },
   { name: 'Chứng khoán', code: 'invest_stocks', icon: '📈' },
   { name: 'Crypto', code: 'invest_crypto', icon: '🪙' },
@@ -207,14 +210,24 @@ export function ExpensesPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const year = selectedDate.getFullYear();
+  const month = selectedDate.getMonth() + 1; // 1-12
+
+  const startOfMonthDate = new Date(year, month - 1, 1, 0, 0, 0, 0);
+  const endOfMonthDate = new Date(year, month, 0, 23, 59, 59, 999);
+
   const list = useQuery({
-    queryKey: ['expenses'],
-    queryFn: () => api.get<{ expenses: Expense[] }>('/api/v1/expenses?limit=50'),
+    queryKey: ['expenses', year, month],
+    queryFn: () =>
+      api.get<{ expenses: Expense[] }>(
+        `/api/v1/expenses?from=${startOfMonthDate.toISOString()}&to=${endOfMonthDate.toISOString()}&limit=1000`
+      ),
   });
 
   const summary = useQuery({
-    queryKey: ['money', 'summary'],
-    queryFn: () => api.get<MonthlySummary>('/api/v1/money/summary'),
+    queryKey: ['money', 'summary', year, month],
+    queryFn: () => api.get<MonthlySummary>(`/api/v1/money/summary?year=${year}&month=${month}`),
   });
 
   const [draft, setDraft] = useState({ amount: '', category: '', note: '' });
@@ -323,7 +336,7 @@ tags:
   };
 
   const create = useMutation({
-    mutationFn: (input: { amount: number; category?: string; note?: string }) =>
+    mutationFn: (input: { amount: number; category?: string; note?: string; spentAt?: Date }) =>
       api.post('/api/v1/expenses', input),
     onSuccess: () => {
       setDraft({ amount: '', category: '', note: '' });
@@ -368,7 +381,19 @@ tags:
       setError(parsed.error.issues[0]?.message ?? t('expenses.invalid_input', 'Invalid input'));
       return;
     }
-    create.mutate(parsed.data);
+    
+    const isCurrentMonth =
+      selectedDate.getFullYear() === new Date().getFullYear() &&
+      selectedDate.getMonth() === new Date().getMonth();
+
+    const spentAt = isCurrentMonth
+      ? new Date()
+      : new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1, 12, 0, 0);
+
+    create.mutate({
+      ...parsed.data,
+      spentAt,
+    });
   }
 
   function handleDelete(id: string) {
@@ -398,9 +423,44 @@ tags:
             <em className="text-vermilion">{t('expenses.title_em', 'ledger')}</em>.
           </h1>
           <div className="mt-6 flex flex-wrap items-center gap-6">
+            {/* Month Selector */}
+            <div className="flex items-center gap-1.5 border border-ink/10 rounded-xl p-1 bg-paper-3/50 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(d => new Date(d.getFullYear(), d.getMonth() - 1, 1))}
+                className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-ink/5 text-ink-soft hover:text-ink transition-colors cursor-pointer text-sm font-bold"
+                title="Tháng trước"
+              >
+                ←
+              </button>
+              <div className="relative flex items-center px-1">
+                <input
+                  type="month"
+                  value={`${year}-${month.toString().padStart(2, '0')}`}
+                  onChange={(e) => {
+                    const [y, m] = e.target.value.split('-');
+                    if (y && m) {
+                      setSelectedDate(new Date(parseInt(y, 10), parseInt(m, 10) - 1, 1));
+                    }
+                  }}
+                  className="font-mono text-[0.72rem] font-bold text-ink bg-transparent border-none outline-none focus:ring-0 cursor-pointer w-[7.5rem] text-center"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(d => new Date(d.getFullYear(), d.getMonth() + 1, 1))}
+                className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-ink/5 text-ink-soft hover:text-ink transition-colors cursor-pointer text-sm font-bold"
+                title="Tháng sau"
+              >
+                →
+              </button>
+            </div>
+
+            <div className="h-10 w-px bg-ink/10 hidden sm:block" />
+
             <div className="space-y-1">
               <div className="font-mono text-[0.65rem] uppercase tracking-[0.2em] text-ink-soft">
-                {t('expenses.recorded_this_month', 'recorded · this month')}
+                {t('expenses.recorded_month', `recorded · tháng ${month}/${year}`)}
               </div>
               <div className="num text-[1.8rem] leading-none text-ink">
                 {summary.isLoading ? '...' : formatMoney(summary.data?.totalSpent ?? 0)}

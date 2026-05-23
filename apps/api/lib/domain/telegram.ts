@@ -129,3 +129,42 @@ export async function getTelegramStatus(userId: string): Promise<{
 export async function unlinkTelegram(userId: string): Promise<void> {
   await db.telegramLink.deleteMany({ where: { userId } });
 }
+
+export async function sendTelegramMessage(userId: string, text: string, replyMarkup?: any): Promise<boolean> {
+  const link = await db.telegramLink.findUnique({ where: { userId } });
+  if (!link) return false;
+  
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!token) return false;
+
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  const body: any = {
+    chat_id: Number(link.chatId),
+    text,
+    parse_mode: 'Markdown',
+    disable_web_page_preview: true,
+    link_preview_options: {
+      is_disabled: true,
+    },
+  };
+  
+  if (replyMarkup) {
+    body.reply_markup = replyMarkup;
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      console.error('Failed to send telegram message', await res.text());
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Failed to send telegram message exception', error);
+    return false;
+  }
+}

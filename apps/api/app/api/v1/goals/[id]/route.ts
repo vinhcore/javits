@@ -30,6 +30,13 @@ export async function PATCH(
         description: body.description !== undefined ? body.description : undefined,
         currentLevel: body.currentLevel !== undefined ? body.currentLevel : undefined,
         status: body.status !== undefined ? body.status : undefined,
+        startDate: body.startDate !== undefined ? (body.startDate ? new Date(body.startDate) : null) : undefined,
+        endDate: body.endDate !== undefined ? (body.endDate ? new Date(body.endDate) : null) : undefined,
+        ...(body.skillIds && Array.isArray(body.skillIds) && {
+          skillNotes: {
+            set: body.skillIds.map((id: string) => ({ id })),
+          }
+        }),
       },
     });
 

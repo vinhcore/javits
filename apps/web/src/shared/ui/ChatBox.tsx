@@ -3,6 +3,7 @@ import { cn } from '@/shared/lib/cn';
 import { api } from '@/shared/lib/api';
 import { Button } from './Button';
 import { Card, CardHeader, CardEyebrow } from './Card';
+import { useJavitsStore } from '@/shared/lib/javits-store';
 
 export interface ChatMessage {
   id: string;
@@ -15,24 +16,53 @@ export interface ChatMessage {
 export function ChatBox({ 
   title = "Javits Assistant",
   placeholder = "Ask me anything...",
+  expertType,
+  onLoadingChange,
   className 
 }: { 
   title?: string;
   placeholder?: string;
+  expertType?: 'MONEY' | 'GOAL_HABIT' | 'PM' | 'CONCIERGE';
+  onLoadingChange?: (loading: boolean) => void;
   className?: string;
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: 'Chào bạn! Tôi có thể giúp gì cho bạn về tài chính, mục tiêu hay dự án hôm nay?',
-      expertName: 'Concierge',
-      timestamp: new Date(),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    let content = 'Chào bạn! Tôi có thể giúp gì cho bạn về tài chính, mục tiêu hay dự án hôm nay?';
+    let expertName = 'Concierge';
+
+    if (expertType === 'MONEY') {
+      content = 'Chào bạn! Tôi là Trưởng phòng Tài chính (Money Agent). Tôi có thể giúp bạn kiểm tra chi tiêu, phân tích ngân sách hoặc tư vấn tài chính.';
+      expertName = 'Money Agent';
+    } else if (expertType === 'PM') {
+      content = 'Chào bạn! Tôi là Trưởng phòng Dự án (PM Expert). Tôi có thể giúp bạn theo dõi dự án, lập kế hoạch hoặc quản lý tiến độ công việc.';
+      expertName = 'PM Expert';
+    } else if (expertType === 'GOAL_HABIT') {
+      content = 'Chào bạn! Tôi là Huấn luyện viên Mục tiêu & Thói quen (Goal & Habit Coach). Hãy chia sẻ với tôi về các thói quen hoặc mục tiêu bạn đang theo đuổi.';
+      expertName = 'Goal & Habit Coach';
+    } else if (expertType === 'CONCIERGE') {
+      content = 'Chào bạn! Tôi là Trợ lý Concierge. Tôi giúp bạn kết nối thông tin giữa các phòng ban trợ lý khác nhau.';
+      expertName = 'Concierge Expert';
+    }
+
+    return [
+      {
+        id: 'welcome',
+        role: 'assistant',
+        content,
+        expertName,
+        timestamp: new Date(),
+      },
+    ];
+  });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const setIsThinking = useJavitsStore((s) => s.setIsThinking);
+
+  useEffect(() => {
+    setIsThinking(isLoading);
+    onLoadingChange?.(isLoading);
+  }, [isLoading, onLoadingChange, setIsThinking]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -64,19 +94,29 @@ export function ChatBox({
         }));
 
       const res = await api.post<{ 
-        reply: string; 
+        text: string; 
         expertType: string;
-        expertName: string;
+        expertId: string;
+        toolExecuted?: string;
       }>('/api/v1/chat', { 
         message: userMsg.content,
-        history: history
+        history: history,
+        expertType: expertType
       });
+
+      const EXPERT_NAMES: Record<string, string> = {
+        MONEY: 'Money Agent',
+        GOAL_HABIT: 'Goal & Habit Coach',
+        PM: 'PM Expert',
+        CONCIERGE: 'Concierge Expert',
+        CUSTOM: 'Custom Agent',
+      };
 
       const assistantMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: res.reply,
-        expertName: res.expertName,
+        content: res.text,
+        expertName: EXPERT_NAMES[res.expertType] || res.expertType,
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, assistantMsg]);

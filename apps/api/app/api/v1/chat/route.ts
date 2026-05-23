@@ -13,10 +13,11 @@ const schema = z.object({
     role: z.enum(['user', 'assistant']),
     content: z.string(),
   })).optional(),
+  expertType: z.enum(['MONEY', 'GOAL_HABIT', 'PM', 'CONCIERGE']).optional(),
 });
 
 /**
- * POST /api/v1/chat { message, history? }
+ * POST /api/v1/chat { message, history?, expertType? }
  * Giao tiếp với Multi-agent system. Bot gọi endpoint này khi nhận tin nhắn văn bản.
  */
 export async function POST(req: NextRequest) {
@@ -24,7 +25,13 @@ export async function POST(req: NextRequest) {
     const { userId } = await authenticateUser(req);
     const body = schema.parse(await req.json());
 
-    const result = await chatWithExpert(userId, body.message, 'WEB', body.history);
+    const result = await chatWithExpert(
+      userId, 
+      body.message, 
+      'WEB', 
+      body.history, 
+      body.expertType
+    );
 
     return ok(result);
   } catch (error) {
