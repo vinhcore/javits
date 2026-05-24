@@ -37,36 +37,49 @@ export const DEFAULT_CATEGORIES: ReadonlyArray<DefaultCategory> = [
  * and creates any missing default categories.
  */
 export async function seedDefaultCategories(userId: string): Promise<number> {
-  let count = 0;
-  await db.$transaction(async (tx) => {
-    for (const c of DEFAULT_CATEGORIES) {
-      const existing = await tx.category.findUnique({
-        where: { userId_code: { userId, code: c.code } },
-      });
+  // OPTIMIZATION: Fetch existing categories in one query to avoid N round-trips
+  const existingCategories = await db.category.findMany({
+    where: { userId },
+    select: { id: true, code: true, name: true, icon: true },
+  });
+  const existingByCode = new Map(existingCategories.filter(c => c.code).map(c => [c.code, c]));
 
-      if (existing) {
-        if (existing.name !== c.name || existing.icon !== c.icon) {
-          await tx.category.update({
-            where: { id: existing.id },
-            data: {
-              name: c.name,
-              icon: c.icon,
-            },
-          });
-        }
-      } else {
-        await tx.category.create({
-          data: {
-            userId,
-            code: c.code,
-            name: c.name,
-            icon: c.icon,
-            targetPercent: c.targetPercent,
-          },
-        });
-        count++;
+  const toCreate: Array<{ userId: string; code: string; name: string; icon: string; targetPercent: number }> = [];
+  const toUpdate: Array<{ id: string; name: string; icon: string }> = [];
+
+  for (const c of DEFAULT_CATEGORIES) {
+    const existing = existingByCode.get(c.code);
+    if (existing) {
+      if (existing.name !== c.name || existing.icon !== c.icon) {
+        toUpdate.push({ id: existing.id, name: c.name, icon: c.icon });
       }
+    } else {
+      toCreate.push({
+        userId,
+        code: c.code,
+        name: c.name,
+        icon: c.icon,
+        targetPercent: c.targetPercent,
+      });
+    }
+  }
+
+  // If nothing to create or update, return early without opening a transaction
+  if (toCreate.length === 0 && toUpdate.length === 0) {
+    return 0;
+  }
+
+  await db.$transaction(async (tx) => {
+    if (toCreate.length > 0) {
+      await tx.category.createMany({ data: toCreate });
+    }
+    for (const u of toUpdate) {
+      await tx.category.update({
+        where: { id: u.id },
+        data: { name: u.name, icon: u.icon },
+      });
     }
   });
-  return count;
+
+  return toCreate.length;
 }

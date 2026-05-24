@@ -58,8 +58,10 @@ export async function getMonthlyFinancialSummary(
     .toString()
     .padStart(2, '0')}`;
 
-  // 1. Get user (for totalBudget), all categories, and all incomes for the period
-  const [user, categories, incomes] = await Promise.all([
+  // 1. Parallelize all database queries to reduce total latency
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const [user, categories, incomes, expenses, todayExpenses] = await Promise.all([
     db.user.findUnique({ where: { id: userId }, select: { totalBudget: true, name: true } }),
     db.category.findMany({
       where: { userId },
@@ -78,23 +80,28 @@ export async function getMonthlyFinancialSummary(
         amount: true,
       },
     }),
+    db.expense.findMany({
+      where: {
+        userId,
+        spentAt: { gte: start, lte: end },
+      },
+      select: {
+        amount: true,
+        categoryId: true,
+      },
+    }),
+    db.expense.aggregate({
+      where: {
+        userId,
+        spentAt: { gte: todayStart },
+      },
+      _sum: { amount: true },
+    })
   ]);
 
   const totalIncome = incomes.reduce((acc, inc) => acc + Number(inc.amount), 0);
-
-  // 2. Get all expenses for the period
-  const expenses = await db.expense.findMany({
-    where: {
-      userId,
-      spentAt: { gte: start, lte: end },
-    },
-    select: {
-      amount: true,
-      categoryId: true,
-    },
-  });
-
   const totalSpent = expenses.reduce((acc, exp) => acc + Number(exp.amount), 0);
+  const todayTotal = Number(todayExpenses._sum.amount || 0);
 
   // 3. Map categories to summary status
   const summaryCategories: BudgetStatus[] = categories.map((cat) => {
@@ -144,18 +151,7 @@ export async function getMonthlyFinancialSummary(
     });
   }
 
-  // 5. Get today's total
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayExpenses = await db.expense.aggregate({
-    where: {
-      userId,
-      spentAt: { gte: todayStart },
-    },
-    _sum: { amount: true },
-  });
-  const todayTotal = Number(todayExpenses._sum.amount || 0);
-
-  // 6. Calculate totals
+  // 5. Calculate totals
   // Use user.totalBudget if set, otherwise sum of category budgets
   const userTotalBudget = user?.totalBudget ? Number(user.totalBudget) : 0;
   const categoriesSumBudget = summaryCategories.reduce((acc, cat) => acc + (cat.budgetCap || 0), 0);

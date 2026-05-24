@@ -131,16 +131,6 @@ export async function POST(req: NextRequest) {
     for (const user of users) {
       if (!user.telegramLink?.chatId) continue;
 
-      // Check if user has been nagged recently (within last 1 hour)
-      const lastNagEvent = await db.conciergeEvent.findFirst({
-        where: {
-          userId: user.id,
-          eventType: 'DAILY_NAG',
-          sentAt: { gte: oneHourAgo },
-        },
-      });
-      if (lastNagEvent) continue;
-
       // Find uncompleted habits for today
       const habits = await db.habit.findMany({
         where: { userId: user.id },
@@ -184,8 +174,89 @@ export async function POST(req: NextRequest) {
       const hasUncompletedPractice = uncompletedPracticeTasks.length > 0;
 
       if (!hasUncompletedHabits && !hasUncompletedPractice) {
-        continue; // Nothing to nag
+        continue; // Nothing to notify or nag about
       }
+
+      const webappUrl = `${env.WEB_BASE_URL.replace(/\/$/, '')}/mini/goal-checklist`;
+
+      // ---------------------------------------------------------
+      // MORNING BRIEFING (Around 8:30 AM)
+      // ---------------------------------------------------------
+      const isMorningBriefingTime = nowZoned.getHours() === 8 && nowZoned.getMinutes() >= 30;
+      if (isMorningBriefingTime) {
+        const hasBriefedToday = await db.conciergeEvent.findFirst({
+          where: {
+            userId: user.id,
+            eventType: 'DAILY_BRIEFING',
+            sentAt: { gte: today },
+          },
+        });
+
+        if (!hasBriefedToday) {
+          // Send morning briefing
+          let briefingText = '☀️ *Chào buổi sáng!* Chúc bạn một ngày làm việc năng suất.\n\nHôm nay bạn có các nhiệm vụ sau:\n';
+          
+          if (hasUncompletedHabits) {
+            briefingText += `\n🌱 **Thói quen:**\n`;
+            uncompletedHabits.forEach(h => {
+              briefingText += `- ${h.title}\n`;
+            });
+          }
+
+          if (hasUncompletedPractice) {
+            briefingText += `\n🎯 **Mục tiêu thực hành (${sampleGoalTitle}):**\n`;
+            uncompletedPracticeTasks.forEach(t => {
+              briefingText += `- ${t.title}\n`;
+            });
+          }
+
+          messagesToSend.push({
+            chatId: Number(user.telegramLink.chatId),
+            text: briefingText,
+            replyMarkup: {
+              inline_keyboard: [
+                [
+                  { text: '📋 Xem Danh Sách Nhiệm Vụ', web_app: { url: webappUrl } },
+                ],
+              ],
+            },
+          });
+
+          await db.conciergeEvent.create({
+            data: {
+              userId: user.id,
+              sourceExpertType: 'CONCIERGE',
+              eventType: 'DAILY_BRIEFING',
+              payload: {
+                uncompletedHabitsCount: uncompletedHabits.length,
+                uncompletedPracticeCount: uncompletedPracticeTasks.length,
+              },
+              scheduledFor: now,
+              sentAt: now,
+            },
+          });
+
+          continue; // Move to next user
+        }
+      }
+
+      // ---------------------------------------------------------
+      // CONTINUOUS NAGGING (After 10:30 AM)
+      // ---------------------------------------------------------
+      const isAfter1030 = nowZoned.getHours() > 10 || (nowZoned.getHours() === 10 && nowZoned.getMinutes() >= 30);
+      if (!isAfter1030) continue; // Only nag after 10:30 AM
+
+      // Check if user has been nagged recently (within last 1 hour)
+      const lastNagEvent = await db.conciergeEvent.findFirst({
+        where: {
+          userId: user.id,
+          eventType: 'DAILY_NAG',
+          sentAt: { gte: oneHourAgo },
+        },
+      });
+      if (lastNagEvent) continue;
+
+      // Note: we already calculated hasUncompletedHabits and hasUncompletedPractice above.
 
       // If we only have practice tasks to nag, ensure the checklist is at least 1 hour old
       if (hasUncompletedPractice && !hasUncompletedHabits) {
@@ -209,19 +280,15 @@ export async function POST(req: NextRequest) {
           contextItems.push(`- Checklist thực hành chưa hoàn thành cho mục tiêu "${sampleGoalTitle}" (Trình độ: ${sampleGoalLevel}): ${uncompletedPracticeTasks.map((t) => `"${t.title}"`).join(', ')}`);
         }
 
-        const prompt = `Bạn là một trợ lý AI đồng hành siêu lầy lội, hài hước và vô cùng quan tâm sát sao đến việc học tập và phát triển bản thân của học viên.
-Học viên có các mục tiêu và nhiệm vụ cần hoàn thành hôm nay:
+        const prompt = `Bạn là một trợ lý AI đồng hành vui vẻ và quan tâm đến việc học của học viên.
+Học viên có các mục tiêu chưa hoàn thành hôm nay:
 ${contextItems.join('\n')}
 
-Nhiệm vụ của bạn: Hãy viết một tin nhắn nhắc nhở, năn nỉ hoặc khích tướng học viên một cách thật hài hước, trêu chọc vui vẻ để họ mở ứng dụng ra làm bài và check-in ngay.
+Nhiệm vụ: Viết 1 câu thật ngắn gọn (dưới 40 từ) để nhắc nhở và giục học viên hoàn thành task ngay bây giờ.
 Phong cách:
-- Có thể dùng giọng điệu năn nỉ, xin xỏ (ví dụ: "Năn nỉ đó học đi mà chủ nhân ơi...", "Chăm chỉ lên xíu đi mà làm ơn...")
-- Hoặc dùng giọng khích tướng, trêu chọc hài hước (ví dụ: "Ủa học có 2 câu mất 5 phút còn không làm được, tui quá thất vọng về bạn á nha!", "Ủa trốn học đi chơi game hay ngủ rồi?", "Lười thế này thì bao giờ mới thành thạo đây...")
-- Hãy sử dụng nhiều emoji cực kỳ dễ thương, ngộ nghĩnh và sinh động (ví dụ: 🥺, 👉👈, 😿, 🌸, ✨, 🧸, 🦖, 🐱, 💖) để làm tin nhắn thêm đáng yêu và thân thiện.
-- Phải ngắn gọn dưới 150 từ, mang lại tiếng cười nhưng vẫn giữ sự động viên thân thiện.
-
-Định dạng trả về:
-Hãy trả về trực tiếp đoạn văn bản tin nhắn của bạn, không bọc trong dấu ngoặc kép, không chứa tiêu đề hay markdown code block. KHÔNG chèn thêm bất kỳ liên kết (URL), hình ảnh hay link web nào vào tin nhắn (hệ thống sẽ tự chèn nút bấm riêng ở dưới).`;
+- Ngắn gọn, súc tích, hài hước hoặc khích tướng nhẹ nhàng.
+- Dùng emoji cho sinh động (🥺, 🌸, ✨, 🚀).
+- Không được dài dòng. Chỉ trả về nội dung tin nhắn.`;
 
         const result = await llm.generate({
           messages: [{ role: 'user', content: prompt }],
@@ -230,15 +297,14 @@ Hãy trả về trực tiếp đoạn văn bản tin nhắn của bạn, không 
         text = `⚠️ **Lời Nhắn Từ Mentor Lầy Lội**\n\n${result.text.trim()}`;
       } catch (err) {
         const fallbacks = [
-          `Năn nỉ đó, học đi mà! Có mấy việc cỏn con mất 5 phút thôi mà cứ để trôi qua hoài. 🥺`,
-          `Học có mấy câu mất 5 phút còn không làm được, tui quá thất vọng à nha! Mau vô làm task đi bạn ơi! 😤`,
-          `Ủa trốn đi đâu rồi? Trốn học đi chơi hay ngủ rồi? Mentor đang đợi mòn mỏi nè, vô hoàn thành đi! ⏱️`,
+          `Năn nỉ đó, hoàn thành task đi bạn ơi! Có 5 phút thôi à. 🥺`,
+          `Mau vô làm task đi bạn! Lười quá là mentor buồn đó nha! 🚀`,
+          `Ủa trốn đi đâu rồi? Trốn học đi chơi à? Vô hoàn thành task lẹ lên! ⏱️`,
         ];
         const randomFallback = fallbacks[Math.floor(Math.random() * fallbacks.length)];
         text = `⚠️ **Trợ Lý Năn Nỉ**\n\n${randomFallback}`;
       }
 
-      const webappUrl = `${env.WEB_BASE_URL.replace(/\/$/, '')}/mini/goal-checklist`;
       messagesToSend.push({
         chatId: Number(user.telegramLink.chatId),
         text,
