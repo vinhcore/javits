@@ -87,17 +87,17 @@ const ModalWrapper = ({ children, onClose, widthClass = "w-full sm:w-[400px]" }:
     }
   }, [isDragging, isResizing, isScrolling]);
 
-  const handleMouseUp = React.useCallback((e: MouseEvent) => {
+  const handleMouseUp = React.useCallback(() => {
     if (isDragging && modalRef.current) {
       const match = modalRef.current.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
       if (match) {
-        const currentY = parseFloat(match[2]);
+        const currentY = parseFloat(match[2]!);
         const currentTop = initialRectTop.current + (currentY - positionRef.current.y);
         if (currentTop + modalHeightRef.current / 2 > window.innerHeight) {
            onClose();
            return;
         }
-        setPosition({ x: parseFloat(match[1]), y: currentY });
+        setPosition({ x: parseFloat(match[1]!), y: currentY });
       }
       
       modalRef.current.style.opacity = '1';
@@ -207,13 +207,13 @@ const ModalWrapper = ({ children, onClose, widthClass = "w-full sm:w-[400px]" }:
       if (isDragging && modalRef.current) {
         const match = modalRef.current.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
         if (match) {
-          const currentY = parseFloat(match[2]);
+          const currentY = parseFloat(match[2]!);
           const currentTop = initialRectTop.current + (currentY - positionRef.current.y);
           if (currentTop + modalHeightRef.current / 2 > window.innerHeight) {
              onClose();
              return;
           }
-          setPosition({ x: parseFloat(match[1]), y: currentY });
+          setPosition({ x: parseFloat(match[1]!), y: currentY });
         }
         
         modalRef.current.style.opacity = '1';

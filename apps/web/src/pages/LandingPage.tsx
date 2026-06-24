@@ -33,7 +33,7 @@ export const LandingPage = () => {
 
     if (intent.startsWith('youtube:')) {
       const query = intent.split('youtube:')[1];
-      setYoutubeQuery(query);
+      setYoutubeQuery(query || '');
       setActivePanels(prev => {
         if (prev.includes('youtube')) return prev;
         return [...prev, 'youtube'];

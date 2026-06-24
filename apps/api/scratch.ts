@@ -11,10 +11,10 @@ async function run() {
     const composio = new Composio({ apiKey: composioApiKey });
     
     // Attempt to fetch tools
-    const tools = await composio.tools.getRawComposioTools();
+    const tools = await composio.tools.getRawComposioTools({} as any);
     console.log('Got raw tools:', tools.length);
     if (tools.length > 0) {
-      console.log('First tool slug:', tools[0].slug);
+      console.log('First tool slug:', tools[0]!.slug);
     }
   } catch (e) {
     console.error(e);

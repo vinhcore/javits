@@ -57,7 +57,7 @@ export async function runAgenticChat(userId: string, systemInstruction: string |
   
   let composioTools: any[] = [];
   try {
-    composioTools = await composio.tools.getRawComposioTools({}) as any[];
+    composioTools = await composio.tools.getRawComposioTools({} as any) as any[];
   } catch(e: any) {
     console.error('Error fetching Composio tools (fallback to basic chat):', e.message);
   }

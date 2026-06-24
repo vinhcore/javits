@@ -261,12 +261,12 @@ export const EntityCore = ({
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       
-      const updateVolume = () => {
+        const updateVolume = () => {
         if (!analyserRef.current || !isListeningRef.current) return;
         analyserRef.current.getByteFrequencyData(dataArray);
         let sum = 0;
         for (let i = 0; i < dataArray.length; i++) {
-          sum += dataArray[i];
+          sum += dataArray[i]!;
         }
         volumeRef.current = sum / dataArray.length;
         if (isListeningRef.current) {
@@ -292,7 +292,7 @@ export const EntityCore = ({
     volumeRef.current = 0;
   };
 
-  const speakAndDisplay = (responseText: string, triggerIntent?: 'learning' | 'finance') => {
+  const speakAndDisplay = (responseText: string, triggerIntent?: 'learning' | 'finance' | string | null) => {
     setSystemResponse(responseText);
     // Don't clear input instantly so user can see what they said!
 
@@ -380,7 +380,7 @@ export const EntityCore = ({
 
     if (lower.includes('youtube') || lower.includes('nhạc') || lower.includes('video')) {
       const queryMatch = text.match(/(?:(?:mở|tìm|phát|bật)\s+)?(?:youtube|nhạc|video)?\s*(.+)/i);
-      let query = queryMatch ? queryMatch[1].trim() : '';
+      let query = queryMatch ? queryMatch[1]?.trim() || '' : '';
       const qLower = query.toLowerCase();
       
       const fillerWords = ['đi', 'nhé', 'nào', 'với', 'thôi', 'nhạc', 'youtube', 'video'];

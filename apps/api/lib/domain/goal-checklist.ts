@@ -416,7 +416,7 @@ export async function appendNewQuizTask(checklistId: string, userId: string) {
   const generatedTasks = await generateTasksFromLLM(userId, checklist.goal, skills, existingTasks);
 
   if (generatedTasks.length > 0) {
-    const task = generatedTasks[0];
+    const task = generatedTasks[0]!;
     const createdTask = await db.goalDailyTask.create({
       data: {
         checklistId: checklist.id,

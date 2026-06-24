@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 
 interface AiCameraControllerProps {
@@ -11,7 +11,6 @@ export const AiCameraController: React.FC<AiCameraControllerProps> = ({ onClose 
   const [error, setError] = useState<string | null>(null);
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
   const requestRef = useRef<number>();
-  const [cursorPos, setCursorPos] = useState({ x: -100, y: -100 });
   const [isPinching, setIsPinching] = useState(false);
   const wasPinchingRef = useRef(false);
   const lastEventTargetRef = useRef<EventTarget | null>(null);
@@ -126,9 +125,6 @@ export const AiCameraController: React.FC<AiCameraControllerProps> = ({ onClose 
       if (results.landmarks.length >= 2) {
         const palm1 = results.landmarks[0][9];
         const palm2 = results.landmarks[1][9];
-        
-        const centerDist1X = Math.abs(palm1.x - 0.5);
-        const centerDist1Y = Math.abs(palm1.y - 0.5);
         
         const handDx = palm1.x - palm2.x;
         const handDy = palm1.y - palm2.y;
@@ -382,7 +378,7 @@ export const AiCameraController: React.FC<AiCameraControllerProps> = ({ onClose 
           canvasCtx.strokeStyle = currentPinch ? 'rgba(16, 185, 129, 0.9)' : 'rgba(34, 211, 238, 0.9)';
           canvasCtx.lineWidth = 1.5; // Reduced from 2
           
-          const connections = [
+          const connections: [number, number][] = [
             [0, 1], [1, 2], [2, 3], [3, 4], // Thumb
             [0, 5], [5, 6], [6, 7], [7, 8], // Index
             [5, 9], [9, 10], [10, 11], [11, 12], // Middle
