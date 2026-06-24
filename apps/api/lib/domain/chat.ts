@@ -507,7 +507,7 @@ export async function chatWithExpert(
       } else if (toolName === 'goal_daily_task_toggle') {
         const { task_id, completed } = args;
         try {
-          const task = await toggleGoalDailyTask(task_id, userId, !!completed);
+          const task = await toggleGoalDailyTask(task_id, userId, { completed: !!completed });
           const statusStr = completed ? 'hoàn thành ✓' : 'chưa hoàn thành';
           toolResults.push(`✓ Đã cập nhật task checklist "${task.title}" sang: ${statusStr}`);
         } catch (error: any) {

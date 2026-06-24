@@ -26,7 +26,7 @@ async function generateTasksFromLLM(
   goal: { title: string; description: string | null; currentLevel: string | null },
   skills: { title: string; subSkills: { title: string }[] }[],
   existingTasks: { title: string; completed: boolean; date: Date }[],
-): Promise<{ title: string; durationMinutes: number }[]> {
+): Promise<{ title: string; durationMinutes: number; type?: string; quizData?: any }[]> {
   const llm = await getLLMForUser(userId);
 
   const level = goal.currentLevel || 'beginner';
@@ -74,11 +74,6 @@ Bạn đóng vai trò là một người bản xứ (${langName}) trình độ c
 Hãy thiết kế lộ trình nhiệm vụ bám sát giáo trình chuẩn: ${curriculum}.
 Trình độ hiện tại của người học: ${lvl}.
 ${alphabetWarning}
-
-=== YÊU CẦU BẮT BUỘC VỀ TASK THỬ THÁCH ===
-Trong số 5 task tạo ra cho hôm nay, PHẢI CÓ ĐÚNG 1 TASK mang tính chất thử thách để củng cố toàn bộ kiến thức đã rèn luyện trước đó hoặc trong ngày.
-- Tiêu đề của task này BẮT BUỘC phải bắt đầu bằng cụm từ "⚡ [Thử Thách]: ".
-- Task thử thách phải có tính ứng dụng thực tế cao (ví dụ: viết một đoạn email ngắn, tự ghi âm một đoạn nói 1 phút bằng ngôn ngữ đích, hoặc dịch một đoạn văn ngắn mà không dùng từ điển).
 `;
   }
 
@@ -126,7 +121,7 @@ Trong số 5 task tạo ra cho hôm nay, PHẢI CÓ ĐÚNG 1 TASK mang tính ch�
     ``,
     `• Ngôn ngữ (tiếng Hàn, Trung, Anh, Nhật...):`,
     `  → Task: nghe clip ngắn + viết lại, học 5 từ vựng + đặt câu, luyện phát âm 1 đoạn, dịch 2-3 câu...`,
-    `  → KHÔNG: "đọc sách ngữ pháp", "xem bài giảng"`,
+    `  → KHÔNG: "đọc sách ngữ pháp", "em bài giảng"`,
     ``,
     `• Kỹ thuật / lập trình (AI, code, API...):`,
     `  → Task: viết đoạn code nhỏ, gọi 1 API, build 1 feature mini, debug lỗi cụ thể...`,
@@ -139,27 +134,24 @@ Trong số 5 task tạo ra cho hôm nay, PHẢI CÓ ĐÚNG 1 TASK mang tính ch�
     `• Kết hợp nhiều domain: ưu tiên domain chính, tích hợp domain phụ khi tự nhiên.`,
     ``,
     `=== NGUYÊN TẮC TẠO TASK ===`,
-    `1. Tạo ĐÚNG 5 task cho HÔM NAY`,
-    `2. Mỗi task là 1 hành động thực hành — có VERB rõ ràng, có OUTPUT cụ thể`,
-    `3. Hoàn thành được trong ≤5 phút — nếu khó hơn, cắt nhỏ hơn`,
-    `4. Sắp xếp: warm-up → core practice → challenge nhỏ (chú ý: nếu là ngoại ngữ, task thử thách bắt buộc phải bắt đầu bằng "⚡ [Thử Thách]: ")`,
+    isLanguageGoal ? `1. Tạo ĐÚNG 1 task dạng TRẮC NGHIỆM (Multiple Choice) cho HÔM NAY.` : `1. Tạo ĐÚNG 5 task cho HÔM NAY.`,
+    isLanguageGoal ? `2. Dựa vào lịch sử thực hành, tạo một câu hỏi trắc nghiệm kiểm tra từ vựng, ngữ pháp, hoặc đọc hiểu phù hợp trình độ.` : `2. Mỗi task là 1 hành động thực hành — có VERB rõ ràng, có OUTPUT cụ thể.`,
+    isLanguageGoal ? `3. Câu hỏi phải thiết thực, có 4 đáp án (A, B, C, D).` : `3. Hoàn thành được trong ≤5 phút — nếu khó hơn, cắt nhỏ hơn.`,
+    isLanguageGoal ? `4. Cung cấp đáp án đúng, giải thích chi tiết, và nghĩa của các từ vựng quan trọng trong câu hỏi.` : `4. Sắp xếp: warm-up → core practice → challenge nhỏ.`,
     `5. Nếu task lịch sử bị ✗ nhiều: đơn giản hóa hoặc đổi cách tiếp cận`,
     `6. Nếu task lịch sử toàn ✓: tăng độ khó hoặc mở rộng khía cạnh mới`,
     `7. Mỗi ngày phải đưa user TIẾN GẦN HƠN đến mục tiêu — không giậm chân tại chỗ`,
     ``,
     `=== VÍ DỤ OUTPUT ===`,
-    `Mục tiêu "học tiếng Hàn TOPIK 4":`,
-    `→ [{"title": "Nghe 1 đoạn hội thoại TOPIK 3-4, viết lại 3 câu nghe được (~5 phút)", "durationMinutes": 5}]`,
-    ``,
-    `Mục tiêu "học tiếng Trung HSK3":`,
-    `→ [{"title": "Học 5 từ vựng HSK3, đặt 1 câu ví dụ cho mỗi từ (~5 phút)", "durationMinutes": 5}]`,
-    ``,
-    `Mục tiêu "học AI video use Claude":`,
-    `→ [{"title": "Gọi Claude API với prompt mô tả 1 scene video, in kết quả ra console (~5 phút)", "durationMinutes": 5}]`,
+    isLanguageGoal 
+      ? `Mục tiêu "học tiếng Hàn TOPIK 1":\n→ [{"title": "Câu hỏi trắc nghiệm ngữ pháp", "durationMinutes": 5, "type": "QUIZ", "quizData": {"question": "Chọn từ điền vào chỗ trống: 저는 학생___.", "options": ["입니다", "입니까", "은", "는"], "correctAnswer": "입니다", "explanation": "입니다 là đuôi câu trần thuật lịch sự dùng cho danh từ.", "vocabMeaning": "저: tôi, 학생: học sinh"}}]` 
+      : `Mục tiêu "học AI video use Claude":\n→ [{"title": "Gọi Claude API với prompt mô tả 1 scene video, in kết quả ra console (~5 phút)", "durationMinutes": 5}]`,
     ``,
     `=== OUTPUT ===`,
     `Chỉ trả về JSON array thuần, KHÔNG markdown, KHÔNG giải thích, KHÔNG text thừa:`,
-    `[{"title": "...", "durationMinutes": 5}, ...]`,
+    isLanguageGoal 
+      ? `[{"title": "...", "durationMinutes": 5, "type": "QUIZ", "quizData": {"question": "...", "options": ["A", "B", "C", "D"], "correctAnswer": "A", "explanation": "...", "vocabMeaning": "..."}}]`
+      : `[{"title": "...", "durationMinutes": 5}, ...]`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -173,12 +165,14 @@ Trong số 5 task tạo ra cho hôm nay, PHẢI CÓ ĐÚNG 1 TASK mang tính ch�
     responseText = result.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
 
     const parsed = JSON.parse(responseText);
-    if (!Array.isArray(parsed) || parsed.length < 5) {
-      throw new Error('LLM returned fewer than 5 tasks');
+    if (!Array.isArray(parsed) || parsed.length < (isLanguageGoal ? 1 : 5)) {
+      throw new Error('LLM returned fewer tasks than expected');
     }
-    return parsed.slice(0, 5).map((item: any) => ({
+    return parsed.slice(0, isLanguageGoal ? 1 : 5).map((item: any) => ({
       title: String(item.title || item),
       durationMinutes: Number(item.durationMinutes) || 5,
+      type: item.type || 'TEXT',
+      quizData: item.quizData || null,
     }));
   } catch (e) {
     console.error('[goal-checklist] LLM parse error:', e, { responseText });
@@ -266,6 +260,8 @@ async function generateAndSaveChecklist(goalId: string, userId: string, date: Da
         title: task.title,
         durationMinutes: task.durationMinutes,
         completed: false,
+        type: task.type || 'TEXT',
+        quizData: task.quizData || undefined,
       })),
     });
 
@@ -299,7 +295,11 @@ async function generateAndSaveChecklist(goalId: string, userId: string, date: Da
 /**
  * Toggle completion status of a GoalDailyTask.
  */
-export async function toggleGoalDailyTask(taskId: string, userId: string, completed: boolean) {
+export async function toggleGoalDailyTask(
+  taskId: string, 
+  userId: string, 
+  payload: { completed?: boolean; userAnswer?: string; userReason?: string }
+) {
   // Verify ownership via checklist → goal → userId
   const task = await db.goalDailyTask.findFirst({
     where: {
@@ -315,13 +315,26 @@ export async function toggleGoalDailyTask(taskId: string, userId: string, comple
 
   if (!task) throw new Error('Task not found');
 
+  let isCorrect = undefined;
+  if (task.type === 'QUIZ' && payload.userAnswer) {
+    const quizData = task.quizData as any;
+    if (quizData && quizData.correctAnswer) {
+      isCorrect = payload.userAnswer === quizData.correctAnswer;
+    }
+  }
+
   const updatedTask = await db.goalDailyTask.update({
     where: { id: taskId },
-    data: { completed },
+    data: { 
+      completed: payload.completed !== undefined ? payload.completed : task.completed,
+      userAnswer: payload.userAnswer,
+      userReason: payload.userReason,
+      ...(isCorrect !== undefined ? { isCorrect } : {}),
+    },
   });
 
   // If marking as completed, check if all tasks in checklist are now complete
-  if (completed) {
+  if (updatedTask.completed) {
     const allTasks = await db.goalDailyTask.findMany({
       where: { checklistId: task.checklistId },
     });
@@ -366,4 +379,56 @@ export async function getChecklistHistory(goalId: string, userId: string, limit 
     orderBy: { date: 'desc' },
     take: limit,
   });
+}
+
+/**
+ * Append a new quiz task to an existing checklist.
+ */
+export async function appendNewQuizTask(checklistId: string, userId: string) {
+  const checklist = await db.goalDailyChecklist.findUnique({
+    where: { id: checklistId },
+    include: { goal: true, tasks: true },
+  });
+
+  if (!checklist) throw new Error('Checklist not found');
+
+  const skills = await db.skillNote.findMany({
+    where: { userId },
+    include: { subSkills: true },
+    take: 5,
+  });
+
+  const recentChecklists = await db.goalDailyChecklist.findMany({
+    where: { goalId: checklist.goalId, date: { lte: checklist.date } },
+    orderBy: { date: 'desc' },
+    take: 7,
+    include: { tasks: true },
+  });
+
+  const existingTasks = recentChecklists.flatMap((cl) =>
+    cl.tasks.map((t) => ({
+      title: t.title,
+      completed: t.completed,
+      date: cl.date,
+    }))
+  );
+
+  const generatedTasks = await generateTasksFromLLM(userId, checklist.goal, skills, existingTasks);
+
+  if (generatedTasks.length > 0) {
+    const task = generatedTasks[0];
+    const createdTask = await db.goalDailyTask.create({
+      data: {
+        checklistId: checklist.id,
+        title: task.title,
+        durationMinutes: task.durationMinutes,
+        completed: false,
+        type: task.type || 'TEXT',
+        quizData: task.quizData || undefined,
+      },
+    });
+    return createdTask;
+  }
+  
+  return null;
 }

@@ -159,14 +159,57 @@ export async function POST(req: NextRequest) {
       let totalPracticeTasksCount = 0;
       let sampleGoalTitle = '';
       let sampleGoalLevel = '';
+      let isLanguageGoal = false;
 
       for (const cl of checklists) {
         totalPracticeTasksCount += cl.tasks.length;
         const uncompleted = cl.tasks.filter((t) => !t.completed);
         uncompletedPracticeTasks.push(...uncompleted);
-        if (uncompleted.length > 0 && !sampleGoalTitle) {
+        if (!sampleGoalTitle) {
           sampleGoalTitle = cl.goal.title;
           sampleGoalLevel = cl.goal.currentLevel || 'chưa rõ';
+          const level = cl.goal.currentLevel || '';
+          isLanguageGoal = level.startsWith('english_') || level.startsWith('japanese_') || level.startsWith('chinese_') || level.startsWith('korean_');
+        }
+      }
+
+      const webappUrl = `${env.WEB_BASE_URL.replace(/\/$/, '')}/mini/goal-checklist`;
+
+      // ---------------------------------------------------------
+      // CONTINUOUS QUIZ GENERATION (Language Goals)
+      // ---------------------------------------------------------
+      if (isLanguageGoal && uncompletedPracticeTasks.length === 0 && checklists.length > 0) {
+        const currentChecklist = checklists[0]!;
+        const lastTask = currentChecklist.tasks[currentChecklist.tasks.length - 1];
+        if (lastTask && lastTask.completed) {
+          // Check if it's been > 1 hour since the last task was completed (updatedAt)
+          const minsSinceCompletion = differenceInMinutes(nowZoned, toZonedTime(lastTask.updatedAt, timeZone));
+          if (minsSinceCompletion >= 60 && currentChecklist.tasks.length < 15) {
+            const { appendNewQuizTask } = await import('@/lib/domain/goal-checklist');
+            const newTask = await appendNewQuizTask(currentChecklist.id, user.id);
+            if (newTask) {
+              messagesToSend.push({
+                chatId: Number(user.telegramLink.chatId),
+                text: `🎓 **Bài Tập Mới**\n\nMột câu hỏi trắc nghiệm mới đã sẵn sàng cho mục tiêu "${sampleGoalTitle}". Vào làm ngay nhé!`,
+                replyMarkup: {
+                  inline_keyboard: [[{ text: '📝 Làm Bài', web_app: { url: webappUrl } }]],
+                },
+              });
+              await db.conciergeEvent.create({
+                data: {
+                  userId: user.id,
+                  sourceExpertType: 'CONCIERGE',
+                  eventType: 'QUIZ_GENERATED',
+                  payload: { checklistId: currentChecklist.id, taskId: newTask.id },
+                  scheduledFor: now,
+                  sentAt: now,
+                },
+              });
+              
+              // We just notified them, so we don't need to nag them in this exact cron tick.
+              uncompletedPracticeTasks.push(newTask);
+            }
+          }
         }
       }
 
@@ -176,8 +219,6 @@ export async function POST(req: NextRequest) {
       if (!hasUncompletedHabits && !hasUncompletedPractice) {
         continue; // Nothing to notify or nag about
       }
-
-      const webappUrl = `${env.WEB_BASE_URL.replace(/\/$/, '')}/mini/goal-checklist`;
 
       // ---------------------------------------------------------
       // MORNING BRIEFING (Around 8:30 AM)

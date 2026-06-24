@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: false,
       host: true,
-      allowedHosts: ['dazzler-isotope-overview.ngrok-free.dev'],
+      allowedHosts: true,
       proxy: {
         // Single ngrok tunnel pattern: forward Telegram → Vite → bot webhook server
         '/telegram/webhook': {

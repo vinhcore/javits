@@ -61,7 +61,7 @@ export async function getLLMForUser(userId: string): Promise<LLMProvider> {
   }
   const providerDefaults: Record<string, string> = {
     anthropic: 'claude-3-5-sonnet-20240620',
-    gemini: 'gemini-2.5-flash',
+    gemini: 'gemini-2.0-flash',
     openai: 'gpt-4o-mini',
     groq: 'llama-3.3-70b-versatile',
   };

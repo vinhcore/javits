@@ -344,6 +344,11 @@ model GoalDailyTask {
   title           String
   durationMinutes Int                @default(5)
   completed       Boolean            @default(false)
+  type            String             @default("TEXT")
+  quizData        Json?
+  userAnswer      String?
+  userReason      String?
+  isCorrect       Boolean?
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 

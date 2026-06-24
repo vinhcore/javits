@@ -17,6 +17,7 @@ import { ExpenseReceiptMiniPage } from '@/pages/ExpenseReceiptMiniPage';
 import { GoalChecklistMiniPage } from '@/pages/GoalChecklistMiniPage';
 import { ReminderFormMiniPage } from '@/pages/ReminderFormMiniPage';
 import { RemindersPage } from '@/features/reminders/RemindersPage';
+import { LandingPage } from '@/pages/LandingPage';
 
 function RequireAuth() {
   const isAuthed = useAuthStore((s) => Boolean(s.access));
@@ -60,6 +61,10 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
   {
     path: '/mini/reminder-form',
     element: <ReminderFormMiniPage />,
+  },
+  {
+    path: '/landing',
+    element: <LandingPage />,
   },
   {
     element: <RequireAuth />,

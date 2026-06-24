@@ -19,7 +19,11 @@ export async function PATCH(
     const { taskId } = params;
     const body = await req.json();
 
-    const task = await toggleGoalDailyTask(taskId, userId, !!body.completed);
+    const task = await toggleGoalDailyTask(taskId, userId, {
+      completed: body.completed,
+      userAnswer: body.userAnswer,
+      userReason: body.userReason,
+    });
     return ok(task);
   } catch (error) {
     return fail(error);

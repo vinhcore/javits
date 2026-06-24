@@ -33,6 +33,17 @@ interface GoalDailyTask {
   title: string;
   durationMinutes: number;
   completed: boolean;
+  type: string;
+  quizData?: {
+    question: string;
+    options: string[];
+    correctAnswer: string;
+    explanation: string;
+    vocabMeaning: string;
+  };
+  userAnswer?: string;
+  userReason?: string;
+  isCorrect?: boolean;
 }
 
 interface GoalDailyChecklist {
@@ -114,8 +125,8 @@ export function GoalChecklistMiniPage() {
 
   // Mutation 2: Practice checklist task toggle
   const toggleChecklistTask = useMutation({
-    mutationFn: ({ taskId, completed }: { taskId: string; completed: boolean }) =>
-      api.patch(`/api/v1/goals/tasks/${taskId}`, { completed }),
+    mutationFn: (payload: { taskId: string; completed?: boolean; userAnswer?: string; userReason?: string }) =>
+      api.patch(`/api/v1/goals/tasks/${payload.taskId}`, payload),
     onMutate: async (updatedTask) => {
       await queryClient.cancelQueries({ queryKey: ['goal-checklist', activeGoal?.id] });
       const previousChecklist = queryClient.getQueryData<GoalDailyChecklist>([
@@ -129,7 +140,14 @@ export function GoalChecklistMiniPage() {
             ...previousChecklist,
             tasks: previousChecklist.tasks.map((t) => {
               if (t.id === updatedTask.taskId) {
-                return { ...t, completed: updatedTask.completed };
+                return { 
+                  ...t, 
+                  completed: updatedTask.completed !== undefined ? updatedTask.completed : t.completed,
+                  userAnswer: updatedTask.userAnswer,
+                  userReason: updatedTask.userReason,
+                  // We simulate isCorrect locally if we have the data
+                  isCorrect: updatedTask.userAnswer && t.quizData ? updatedTask.userAnswer === t.quizData.correctAnswer : t.isCorrect
+                };
               }
               return t;
             }),
@@ -494,7 +512,19 @@ export function GoalChecklistMiniPage() {
               </div>
 
               <div className="space-y-3">
-                {todayChecklist.tasks.map((task) => (
+                {todayChecklist.tasks.map((task) => {
+                  if (task.type === 'QUIZ') {
+                    return (
+                      <QuizTaskCard 
+                        key={task.id} 
+                        task={task} 
+                        onToggle={(payload) => toggleChecklistTask.mutate({ taskId: task.id, ...payload })}
+                        isPending={toggleChecklistTask.isPending}
+                      />
+                    );
+                  }
+                  
+                  return (
                   <div
                     key={task.id}
                     className={cn(
@@ -535,7 +565,8 @@ export function GoalChecklistMiniPage() {
                       </span>
                     </div>
                   </div>
-                ))}
+                );
+                })}
               </div>
             </div>
           )
@@ -551,3 +582,133 @@ export function GoalChecklistMiniPage() {
   );
 }
 
+function QuizTaskCard({ 
+  task, 
+  onToggle, 
+  isPending 
+}: { 
+  task: GoalDailyTask; 
+  onToggle: (payload: any) => void;
+  isPending: boolean;
+}) {
+  const [selectedOption, setSelectedOption] = useState<string>(task.userAnswer || '');
+  const [reason, setReason] = useState<string>(task.userReason || '');
+
+  const qData = task.quizData;
+  if (!qData) return null;
+
+  const isSubmitted = task.completed;
+  const isCorrect = task.isCorrect;
+
+  const handleSubmit = () => {
+    if (!selectedOption) return;
+    onToggle({ completed: true, userAnswer: selectedOption, userReason: reason });
+  };
+
+  return (
+    <div className={cn(
+      "relative overflow-hidden rounded-xl border p-4 transition-all duration-300",
+      isSubmitted 
+        ? (isCorrect ? "bg-moss/10 border-moss/30" : "bg-red-500/10 border-red-500/30") 
+        : "bg-paper border-ink-faint/20 hover:border-moss/50"
+    )}>
+      <div className="flex flex-col gap-3">
+        <div className="flex justify-between items-start">
+          <span className="font-mono text-[0.65rem] uppercase tracking-wider text-moss font-semibold">
+            {task.title}
+          </span>
+          {isSubmitted && (
+            <span className={cn(
+              "font-mono text-[0.65rem] font-bold px-2 py-0.5 rounded-full",
+              isCorrect ? "bg-moss text-white" : "bg-red-500 text-white"
+            )}>
+              {isCorrect ? 'CHÍNH XÁC' : 'SAI'}
+            </span>
+          )}
+        </div>
+        
+        <p className="font-sans text-[0.95rem] font-medium leading-relaxed text-ink">
+          {qData.question}
+        </p>
+
+        <div className="space-y-2 mt-2">
+          {qData.options.map((opt, idx) => {
+            const isSelected = selectedOption === opt;
+            const isCorrectOption = opt === qData.correctAnswer;
+            
+            let btnClass = "border-ink-faint/20 text-ink hover:border-moss/50 hover:bg-moss/5";
+            if (isSubmitted) {
+              if (isCorrectOption) {
+                btnClass = "border-moss bg-moss/20 text-moss font-bold";
+              } else if (isSelected && !isCorrectOption) {
+                btnClass = "border-red-500 bg-red-500/20 text-red-500 line-through opacity-70";
+              } else {
+                btnClass = "border-ink-faint/20 text-ink-soft opacity-50";
+              }
+            } else if (isSelected) {
+              btnClass = "border-moss bg-moss/10 text-moss font-bold";
+            }
+
+            return (
+              <button
+                key={idx}
+                onClick={() => !isSubmitted && setSelectedOption(opt)}
+                disabled={isSubmitted || isPending}
+                className={cn(
+                  "w-full text-left px-3 py-2.5 rounded-lg border text-sm transition-all cursor-pointer",
+                  btnClass
+                )}
+              >
+                {String.fromCharCode(65 + idx)}. {opt}
+              </button>
+            );
+          })}
+        </div>
+
+        {!isSubmitted && (
+          <div className="mt-2 space-y-3">
+            <input
+              type="text"
+              placeholder="Giải thích lý do chọn đáp án này..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              className="w-full bg-paper-2 border border-ink-faint/30 rounded-lg px-3 py-2 text-sm text-ink focus:outline-none focus:border-moss/50"
+            />
+            <button
+              onClick={handleSubmit}
+              disabled={!selectedOption || isPending}
+              className="w-full rounded-lg bg-moss py-2.5 font-mono text-[0.75rem] font-bold uppercase tracking-widest text-paper shadow-md active:scale-95 transition-transform cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isPending ? 'Đang gửi...' : 'Gửi Đáp Án'}
+            </button>
+          </div>
+        )}
+
+        {isSubmitted && (
+          <div className="mt-4 pt-4 border-t border-ink-faint/20 space-y-3">
+            <div>
+              <span className="block text-[0.65rem] font-mono uppercase tracking-wider text-ink-soft mb-1">
+                Lý do của bạn:
+              </span>
+              <p className="text-sm italic text-ink">{task.userReason || 'Không có lý do.'}</p>
+            </div>
+            
+            <div className="bg-moss/10 p-3 rounded-lg border border-moss/20">
+              <span className="block text-[0.65rem] font-mono uppercase tracking-wider text-moss font-bold mb-1">
+                Giải thích:
+              </span>
+              <p className="text-sm text-ink-soft">{qData.explanation}</p>
+            </div>
+
+            <div className="bg-ochre/10 p-3 rounded-lg border border-ochre/20">
+              <span className="block text-[0.65rem] font-mono uppercase tracking-wider text-ochre font-bold mb-1">
+                Từ vựng / Ghi chú:
+              </span>
+              <p className="text-sm text-ink-soft">{qData.vocabMeaning}</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
