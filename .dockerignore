@@ -22,3 +22,8 @@
 .idea
 docs/**/*.png
 README.md
+
+# Ignore temporary scratch and test files that break the Next.js build
+**/scratch*
+**/test-*.ts
+**/test-*.js
