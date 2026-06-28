@@ -18,6 +18,7 @@ import { GoalChecklistMiniPage } from '@/pages/GoalChecklistMiniPage';
 import { ReminderFormMiniPage } from '@/pages/ReminderFormMiniPage';
 import { RemindersPage } from '@/features/reminders/RemindersPage';
 import { LandingPage } from '@/pages/LandingPage';
+import { HomePage } from '@/pages/HomePage';
 
 function RequireAuth() {
   const isAuthed = useAuthStore((s) => Boolean(s.access));
@@ -26,10 +27,18 @@ function RequireAuth() {
 
 function RedirectIfAuthed({ children }: { children: React.ReactNode }) {
   const isAuthed = useAuthStore((s) => Boolean(s.access));
-  return isAuthed ? <Navigate to="/" replace /> : <>{children}</>;
+  return isAuthed ? <Navigate to="/dashboard" replace /> : <>{children}</>;
 }
 
 export const router: ReturnType<typeof createBrowserRouter> = createBrowserRouter([
+  {
+    path: '/',
+    element: (
+      <RedirectIfAuthed>
+        <HomePage />
+      </RedirectIfAuthed>
+    ),
+  },
   {
     path: '/login',
     element: (
@@ -72,7 +81,7 @@ export const router: ReturnType<typeof createBrowserRouter> = createBrowserRoute
       {
         element: <AppShell />,
         children: [
-          { path: '/', element: <DashboardPage /> },
+          { path: '/dashboard', element: <DashboardPage /> },
           { path: '/expenses', element: <ExpensesPage /> },
           { path: '/reminders', element: <RemindersPage /> },
           { path: '/experts', element: <ExpertsLobbyPage /> },

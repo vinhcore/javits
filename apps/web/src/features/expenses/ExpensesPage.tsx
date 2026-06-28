@@ -560,28 +560,37 @@ tags:
                   <span className="font-mono text-[0.68rem] uppercase tracking-[0.22em] text-ink-soft">
                     {t('expenses.category_label', 'Category')}
                   </span>
-                  <div className="flex flex-wrap gap-2">
-                    {DEFAULT_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.code}
-                        type="button"
-                        onClick={() => setDraft({ ...draft, category: cat.name })}
-                        className={cn(
-                          "px-3 py-1.5 rounded-full border text-[0.75rem] font-medium transition-all",
-                          draft.category === cat.name 
-                            ? "bg-ink text-paper border-ink" 
-                            : "bg-transparent text-ink-soft border-ink/10 hover:border-ink/30"
-                        )}
-                      >
-                        {cat.icon} {cat.name}
-                      </button>
-                    ))}
-                    <Input
-                      placeholder={t('expenses.category_custom', 'Khác...')}
-                      value={DEFAULT_CATEGORIES.some(c => c.name === draft.category) ? '' : draft.category}
-                      onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-                      className="h-8 w-32 !text-[0.75rem] !rounded-full"
-                    />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={DEFAULT_CATEGORIES.some(c => c.name === draft.category) ? draft.category : (draft.category !== '' ? 'Custom' : '')}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'Custom') {
+                          setDraft({ ...draft, category: ' ' }); // Use space to trigger custom input display
+                        } else {
+                          setDraft({ ...draft, category: val });
+                        }
+                      }}
+                      className="h-10 w-full sm:w-1/2 rounded-[var(--radius)] border border-ink/20 bg-slate-900 px-3 py-2 text-[0.85rem] text-ink focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400/50 transition-colors cursor-pointer"
+                    >
+                      <option value="" disabled>Chọn hạng mục...</option>
+                      {DEFAULT_CATEGORIES.map((cat) => (
+                        <option key={cat.code} value={cat.name} className="bg-slate-900 text-ink">
+                          {cat.icon} {cat.name}
+                        </option>
+                      ))}
+                      <option value="Custom" className="bg-slate-900 text-ink">📦 Nhập hạng mục khác...</option>
+                    </select>
+
+                    {(!DEFAULT_CATEGORIES.some(c => c.name === draft.category) && draft.category !== '') && (
+                      <Input
+                        placeholder={t('expenses.category_custom', 'Nhập tên hạng mục...')}
+                        value={draft.category.trim()}
+                        onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                        className="w-full sm:w-1/2"
+                        autoFocus
+                      />
+                    )}
                   </div>
                 </div>
 

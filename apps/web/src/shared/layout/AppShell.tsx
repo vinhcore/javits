@@ -25,7 +25,7 @@ import { useJavitsStore } from '@/shared/lib/javits-store';
  */
 
 const navItems = [
-  { to: '/', label: 'Today', section: 'i' },
+  { to: '/dashboard', label: 'Today', section: 'i' },
   { to: '/experts', label: 'Departments', section: 'ii' },
   { to: '/expenses', label: 'Ledger', section: 'iii' },
   { to: '/reminders', label: 'Reminders', section: 'iv' },
@@ -119,7 +119,7 @@ export function AppShell() {
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/'}
+                end={item.to === '/dashboard'}
                 className={({ isActive }) =>
                   cn(
                     'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] font-sans text-[0.88rem]',
@@ -245,7 +245,7 @@ export function AppShell() {
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  end={item.to === '/'}
+                  end={item.to === '/dashboard'}
                   onClick={() => setIsMobileMenuOpen(false)}
                   className={({ isActive }) =>
                     cn(
