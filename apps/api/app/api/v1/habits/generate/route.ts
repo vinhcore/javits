@@ -92,7 +92,11 @@ Chỉ trả về JSON, không giải thích gì thêm.`;
     });
 
     // Clean JSON if needed (sometimes LLMs wrap in ```json ... ```)
-    let jsonStr = output.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    let jsonStr = output.text.trim();
+    const jsonMatch = jsonStr.match(/\[[\s\S]*\]/) || jsonStr.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      jsonStr = jsonMatch[0];
+    }
 
     let suggestedHabits = JSON.parse(jsonStr);
     
@@ -120,7 +124,7 @@ Chỉ trả về JSON, không giải thích gì thêm.`;
             goalId,
             title: h.title,
             description: h.description,
-            cadence: h.cadence || 'DAILY',
+            cadence: ['DAILY', 'WEEKLY', 'CUSTOM'].includes(h.cadence?.toUpperCase()) ? h.cadence.toUpperCase() : 'DAILY',
           }
         })
       )

@@ -161,10 +161,25 @@ ${alphabetWarning}
     const result = await llm.generate({
       messages: [{ role: 'user', content: prompt }],
       temperature: 0.7,
+      jsonMode: true,
     });
-    responseText = result.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    
+    let jsonStr = result.text.trim();
+    const jsonMatch = jsonStr.match(/\[[\s\S]*\]/) || jsonStr.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      jsonStr = jsonMatch[0];
+    }
 
-    const parsed = JSON.parse(responseText);
+    let parsed = JSON.parse(jsonStr);
+    
+    // LLMs sometimes wrap the array in an object like { "tasks": [...] }
+    if (parsed && !Array.isArray(parsed)) {
+      const firstArrayValue = Object.values(parsed).find(v => Array.isArray(v));
+      if (firstArrayValue) {
+        parsed = firstArrayValue;
+      }
+    }
+
     if (!Array.isArray(parsed) || parsed.length < (isLanguageGoal ? 1 : 5)) {
       throw new Error('LLM returned fewer tasks than expected');
     }
